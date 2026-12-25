@@ -5,9 +5,9 @@
 // Usage: node src/start.mjs [watch <pid>]        (also imported by hook.mjs and cli.mjs)
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, freemem, setPriority, uptime } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.mjs";
@@ -55,33 +55,52 @@ const mtime = (path) => { try { return statSync(path).mtimeMs; } catch { return 
 const thisBoot = (path) => mtime(path) >= Date.now() - uptime() * 1000; // an older pid file's number may be reused
 const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 
+/** server.pid: {pid, name, start}. From an older plain or damaged file only the pid is recovered. */
+function record() {
+  let text;
+  try { text = readFileSync(PID, "utf8"); } catch { return {}; }
+  try { if (text.startsWith("{")) return JSON.parse(text); } catch {}
+  return { pid: Number((/"pid"\s*:\s*(\d+)/.exec(text) ?? /^\s*(\d+)(?![\d.])/.exec(text))?.[1]) };
+}
+
 /** Pid of the server started here, or 0. A file from before the last boot is ignored: the number may be reused. */
 function serverPid() {
   if (!thisBoot(PID)) return 0;
-  try { const pid = Number(readFileSync(PID, "utf8").split("\n")[0]); return Number.isInteger(pid) && pid > 0 ? pid : 0; } catch { return 0; }
+  const { pid } = record();
+  return Number.isInteger(pid) && pid > 0 ? pid : 0;
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-/** Lower-cased executable name of a live pid, or "". A pid can be reused, so it is checked before any kill. */
-function imageOf(pid) {
+/** {name, start, cmd} of a live pid, or null. A pid can be reused, so it is checked before any kill. */
+function procInfo(pid) {
+  let name, start, cmd;
   try {
     if (process.platform === "win32") {
-      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-      return (/^"([^"]+)"/.exec(r.stdout)?.[1] ?? "").toLowerCase(); // no such pid: an unquoted INFO line
+      const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){$p.Name; $p.CreationDate.ToUniversalTime().ToString('o'); $p.CommandLine}`;
+      const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+      if (r.status !== 0) return null;
+      const lines = r.stdout.split(/\r?\n/);
+      [name, start] = lines;
+      cmd = lines.slice(2).join(" ").trim();
+    } else {
+      // the start time is printed in the caller's locale and zone, so both are fixed
+      const env = { ...process.env, LC_ALL: "C", TZ: "UTC" };
+      const ps = (field) => spawnSync("ps", ["-ww", "-p", String(pid), "-o", field], { encoding: "utf8", env, timeout: 15_000 }).stdout.trim();
+      start = ps("lstart=");
+      cmd = ps("args=");
+      name = basename(cmd.split(" ")[0]);
     }
-    const r = spawnSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8" });
-    return basename(r.stdout.trim()).toLowerCase();
-  } catch { return ""; }
+  } catch { return null; }
+  return name && start ? { name: name.toLowerCase(), start, cmd } : null;
 }
 
-/** Whose is the live pid from server.pid: "ours", "other", or "unknown" (no executable name to compare). */
+/** Whose is the live pid from server.pid: "ours", "other", or "unknown" (nothing to compare). */
 function ownerOf(pid) {
-  let image;
-  try { image = readFileSync(PID, "utf8").split("\n")[1]; } catch {} // the server's executable, recorded at start
-  const now = imageOf(pid);
-  if (!image || !now) return "unknown";
-  return now === image ? "ours" : "other";
+  const { name, start } = record(); // the running server, as recorded at start
+  const now = name && start && procInfo(pid);
+  if (!now) return "unknown";
+  return now.name === name && now.start === start ? "ours" : "other";
 }
 const logNotOurs = (pid) => log(`server.pid ${pid} now belongs to another program; not stopped`);
 
@@ -93,6 +112,11 @@ function killTree(pid) {
   }
   return false;
 }
+
+const slashed = (path) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
+
+/** Whether cmd names this folder itself or something inside it, not a sibling such as "<folder>-old". */
+const namesFolder = (cmd, folder) => new RegExp(`(^|["' =])${slashed(folder).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|["' /])`).test(slashed(cmd));
 
 // The server's Postgres outlives it: its starter has already exited, so no tree kill reaches it.
 function stopDatabase() {
@@ -108,7 +132,8 @@ function stopDatabase() {
     let pid = 0;
     try { pid = Number(readFileSync(file, "utf8").split("\n")[0]); } catch {}
     if (!(Number.isInteger(pid) && pid > 0 && alive(pid))) continue;
-    if (!imageOf(pid).startsWith("postgres")) { log(`postmaster pid ${pid} is not postgres; not killed`); continue; }
+    const proc = procInfo(pid);
+    if (!(proc?.name.startsWith("postgres") && namesFolder(proc.cmd, data))) { log(`postmaster pid ${pid} is not our database; not killed`); continue; }
     log(`pg_ctl could not stop database ${name}; kill of pid ${pid} ${killTree(pid) ? "done" : "failed"}`);
   }
 }
@@ -117,6 +142,8 @@ function stopDatabase() {
 export function stopServer() {
   const pid = serverPid();
   let stopped = 0;
+  // the server it names may be running: keep the file
+  if (!pid && thisBoot(PID)) { log("server.pid unreadable; not stopped"); return 0; }
   if (pid) {
     const owner = ownerOf(pid);
     if (owner === "ours") {
@@ -182,13 +209,12 @@ export async function ensureServer() {
   }
   try { setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
   child.unref();
-  let image = imageOf(child.pid);
-  for (let i = 0; !image && i < 5; i++) { await sleep(100); image = imageOf(child.pid); }
-  if (!image) { // known limit: a script run by an interpreter has the interpreter's image, not this name
-    image = basename(config.serverCmd).toLowerCase();
-    if (process.platform === "win32" && !extname(image)) image += ".exe";
-  }
-  writeFileSync(PID, `${child.pid}\n${image}`);
+  let proc = procInfo(child.pid);
+  for (let i = 0; !proc && i < 5; i++) { await sleep(100); proc = procInfo(child.pid); }
+  if (!proc) log(`server pid ${child.pid}: could not read its start time; it will not be stopped from here`);
+  const tmp = `${PID}.${process.pid}.tmp`; // renamed into place, so server.pid is never half-written
+  writeFileSync(tmp, JSON.stringify({ pid: child.pid, name: proc?.name, start: proc?.start }));
+  renameSync(tmp, PID);
   spawn(process.execPath, [fileURLToPath(import.meta.url), "watch", String(child.pid)], { cwd: config.home, detached: true, windowsHide: true, stdio: "ignore" }).unref();
   log(`started server pid ${child.pid}`);
   return "started";

@@ -111,25 +111,45 @@ export async function waitFor(fn, timeout = 30_000, step = 50) {
 }
 
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** Lower-cased executable name of a live pid, or "" (the same lookup src/start.mjs uses). */
-export function imageName(pid) {
+/** {name, start, cmd} of a live pid, or null: the same lookup as procInfo in src/start.mjs (not exported there). */
+export function procInfoOf(pid) {
+  let name, start, cmd;
   try {
     if (process.platform === "win32") {
-      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-      return (/^"([^"]+)"/.exec(r.stdout)?.[1] ?? "").toLowerCase();
+      const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){$p.Name; $p.CreationDate.ToUniversalTime().ToString('o'); $p.CommandLine}`;
+      const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+      if (r.status !== 0) return null;
+      const lines = r.stdout.split(/\r?\n/);
+      [name, start] = lines;
+      cmd = lines.slice(2).join(" ").trim();
+    } else {
+      const env = { ...process.env, LC_ALL: "C", TZ: "UTC" };
+      const ps = (field) => spawnSync("ps", ["-ww", "-p", String(pid), "-o", field], { encoding: "utf8", env, timeout: 15_000 }).stdout.trim();
+      start = ps("lstart=");
+      cmd = ps("args=");
+      name = basename(cmd.split(" ")[0]);
     }
-    const r = spawnSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8" });
-    return basename(r.stdout.trim()).toLowerCase();
-  } catch { return ""; }
+  } catch { return null; }
+  return name && start ? { name: name.toLowerCase(), start, cmd } : null;
 }
-/** server.pid in the current format: pid, then the executable name recorded at start. */
-export const pidRecord = (pid, image = imageName(pid)) => `${pid}\n${image}`;
+/** Lower-cased executable name of a live pid, or "". */
+export const imageName = (pid) => procInfoOf(pid)?.name ?? "";
+/** server.pid as start.mjs writes it: JSON {pid, name, start} of the running process; `over` replaces fields. */
+export function pidRecord(pid, over = {}) {
+  const p = procInfoOf(pid);
+  return JSON.stringify({ pid, name: p?.name, start: p?.start, ...over });
+}
 
 // A pid recorded in a file can be reused by an unrelated program (the user's own tools run on this machine), so a
-// kill by pid number happens only when the process is one of the test's executables: node or its postgres copy.
+// kill by pid number happens only when the process is one of the test's executables (node or its postgres copy) and,
+// when the caller knows it, has the start time seen when the test learned the pid.
 const TEST_IMAGES = new Set([basename(process.execPath).toLowerCase(), "node", "node.exe", "postgres", "postgres.exe"]);
-export const killQuietly = (pid) => {
-  try { if (Number.isInteger(pid) && pid > 0 && pid !== DEAD_PID && TEST_IMAGES.has(imageName(pid))) process.kill(pid); } catch {}
+export const killQuietly = (pid, start) => {
+  try {
+    if (!(Number.isInteger(pid) && pid > 0 && pid !== DEAD_PID)) return;
+    const p = procInfoOf(pid);
+    if (p && TEST_IMAGES.has(p.name) && (start === undefined || p.start === start)) process.kill(pid);
+  } catch {}
 };
 /** Stop a process the test spawned itself, through its handle (never a reused pid). */
 export const stopChild = (c) => { try { if (c.exitCode === null && c.signalCode === null) c.kill(); } catch {} };
@@ -287,6 +307,15 @@ export function fakePostgresSource(holderDir) {
   return p;
 }
 /** A long-running process whose image starts with "postgres" (the fallback kills only those). */
-export function postmaster(source, opts = {}) {
-  return spawn(source, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore", windowsHide: true, detached: true, ...opts });
+export function postmaster(source, data, opts = {}) {
+  // "-D <data>" only puts the data folder in the command line, as a real postmaster has it; the fake ignores it
+  const args = ["-e", "setInterval(() => {}, 1 << 30)", ...(data ? ["--", "-D", data] : [])];
+  return spawn(source, args, { stdio: "ignore", windowsHide: true, detached: true, ...opts });
+}
+/** A stand-in for some other long-running program: a copy of node named `name` (e.g. hindsight-api.exe). */
+export function copyNodeAs(holderDir, name) {
+  const p = join(holderDir, name);
+  copyFileSync(process.execPath, p);
+  if (process.platform !== "win32") chmodSync(p, 0o755);
+  return p;
 }

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFile
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, bankOf, expectedBank, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePostgresSource, imageName, killQuietly, pidRecord, postmaster, releaseFakes, stopChild, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
+import { DEAD_PID, alive, bankOf, expectedBank, fakePgctlSource, fakeServerEnv, freePort, installPgctl, copyNodeAs, fakePostgresSource, imageName, killQuietly, pidRecord, postmaster, procInfoOf, releaseFakes, stopChild, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
 
 let tmp, srv, projDir, procs, docs, deleted;
 const sessions = () => join(tmp.home, "sessions");
@@ -46,7 +46,7 @@ beforeEach(async () => {
   srv = await mockServer(handler);
 });
 afterEach(async () => {
-  for (const p of procs) if (typeof p.kill === "function") stopChild(p); else killQuietly(p.pid); // grandchildren: image-checked
+  for (const p of procs) if (typeof p.kill === "function") stopChild(p); else killQuietly(p.pid, p.start); // grandchildren: name and start checked
   await srv.close();
   await tmp.cleanup();
 });
@@ -312,7 +312,7 @@ describe("cli: stop", () => {
     const bystander = sleeper(); procs.push(bystander);
     assert.ok(await waitFor(() => existsSync(childPidFile) && readFileSync(childPidFile, "utf8")));
     const childPid = Number(readFileSync(childPidFile, "utf8"));
-    procs.push({ pid: childPid });
+    procs.push({ pid: childPid, start: procInfoOf(childPid)?.start ?? "unknown" });
     writePid(pidRecord(parent.pid));
     mkdirSync(join(tmp.home, "start.lock"));
     const r = await cli(["stop"]);
@@ -375,8 +375,9 @@ describe("stop: the pg0 database (stopDatabase)", () => {
   const proc = () => { const p = sleeper({ detached: true }); procs.push(p); return p; };
   /** A live "server" and its fresh server.pid. */
   function server() { const s = proc(); mkdirSync(tmp.home, { recursive: true }); writeFileSync(pidFile(), pidRecord(s.pid)); return s; }
-  /** A detached process whose image is postgres(.exe): the only kind the fallback may kill. */
-  const pg = () => { const p = postmaster(pgsrc); procs.push(p); return p; };
+  const dataOf = (inst) => join(tmp.home, "pg0", "instances", inst, "data");
+  /** A detached postgres(.exe) whose command line holds `-D <data>` (default: our instance inst1). */
+  const pg = (data = dataOf("inst1")) => { const p = postmaster(pgsrc, data); procs.push(p); return p; };
 
   test("pg_ctl stop is called with the instance's -D and the fast/wait options; the database stops", async () => {
     const s = server(), pm = proc();
@@ -512,15 +513,49 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     assert.equal(r.code, 0);
     await new Promise((res) => setTimeout(res, 300));
     assert.ok(alive(other.pid));
-    assert.match(startLog(), new RegExp(`postmaster pid ${other.pid} is not postgres; not killed`));
+    assert.match(startLog(), new RegExp(`postmaster pid ${other.pid} is not our database; not killed`));
     assert.doesNotMatch(startLog(), /kill of pid/);
   });
 
-  for (const [name, image] of [["another program's image", "herdr-core.exe"], ["a garbage image line", "?? \t%%"]]) {
+  test("pg_ctl missing, postmaster pid is a postgres of ANOTHER data folder (the user's own): not killed", async () => {
+    server();
+    const theirs = pg(join(tmp.dir, "user-postgres", "data"));
+    writePostmaster(tmp.home, "inst1", theirs.pid);
+    await stop();
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(theirs.pid));
+    assert.match(startLog(), new RegExp(`postmaster pid ${theirs.pid} is not our database; not killed`));
+  });
+
+  test("pg_ctl missing, a postgres whose data folder only starts with ours (data-old): not killed", async () => {
+    server();
+    const theirs = pg(`${dataOf("inst1")}-old`);
+    writePostmaster(tmp.home, "inst1", theirs.pid);
+    await stop();
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(theirs.pid), "a different folder that shares our path as a prefix is not our database");
+  });
+
+  test("the user's own Hindsight and Postgres survive stop; ours are stopped", async () => {
+    const s = server();
+    const ours = pg(dataOf("inst1"));
+    writePostmaster(tmp.home, "inst1", ours.pid);
+    const theirPg = pg(join(tmp.dir, "user-postgres", "data"));
+    writePostmaster(tmp.home, "inst2", theirPg.pid); // a stale instance whose pid now belongs to their postgres
+    const hindsight = spawn(copyNodeAs(tmp.dir, process.platform === "win32" ? "hindsight-api.exe" : "hindsight-api"), ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
+    procs.push(hindsight);
+    const r = await stop();
+    assert.equal(r.stdout.trim(), `stopped server pid ${s.pid}`);
+    assert.ok(await waitFor(() => !alive(s.pid) && !alive(ours.pid)), `ours stopped; ${startLog()}`);
+    assert.ok(alive(theirPg.pid), "their postgres survives");
+    assert.ok(alive(hindsight.pid), "their hindsight (not in server.pid) survives");
+  });
+
+  for (const [name, over] of [["the same name but a different start (pid reused)", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "herdr-core.exe" }]]) {
     test(`live server.pid with ${name}: process survives, database still stopped, logged`, async () => {
       const s = proc(), pm = proc();
       mkdirSync(tmp.home, { recursive: true });
-      writeFileSync(pidFile(), pidRecord(s.pid, image));
+      writeFileSync(pidFile(), pidRecord(s.pid, over));
       installPgctl(tmp.home, pgctl);
       writePostmaster(tmp.home, "inst1", pm.pid);
       const r = await stop();
@@ -534,8 +569,14 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     });
   }
 
-  for (const [name, rec] of [["old format (bare pid)", (p) => String(p)], ["empty image line", (p) => `${p}\n`]]) {
-    test(`live server.pid, ${name}: nothing killed, database left alone`, async () => {
+  const unknownRecords = [
+    ["old one-line server.pid", (p) => String(p)],
+    ["old two-line server.pid", (p) => `${p}\nnode.exe`],
+    ["record without a start", (p) => JSON.stringify({ pid: p, name: "node.exe" })],
+    ["record without a name", (p) => JSON.stringify({ pid: p, start: "2001-01-01T00:00:00.0000000Z" })],
+  ];
+  for (const [name, rec] of unknownRecords) {
+    test(`live server.pid, ${name}: nothing killed, file kept, database left alone`, async () => {
       const s = proc(), pm = proc();
       mkdirSync(tmp.home, { recursive: true });
       writeFileSync(pidFile(), rec(s.pid));
@@ -549,8 +590,20 @@ describe("stop: the pg0 database (stopDatabase)", () => {
       assert.ok(alive(s.pid) && alive(pm.pid));
       assert.match(startLog(), new RegExp(`server\\.pid ${s.pid}: could not confirm it is the server; not stopped`));
       assert.doesNotMatch(startLog(), /belongs to another program/);
+      assert.equal(readFileSync(pidFile(), "utf8"), rec(s.pid), "file kept as it was");
     });
   }
+
+  test("garbage JSON in server.pid while a server runs: nothing killed, file kept", async () => {
+    const s = proc();
+    mkdirSync(tmp.home, { recursive: true });
+    const rec = `{"pid": ${s.pid}, "name": `; // cut off mid-write
+    writeFileSync(pidFile(), rec);
+    await stop();
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(s.pid));
+    assert.ok(existsSync(pidFile()), "server.pid kept");
+  });
 
   test("live server.pid with no image to compare (unknown): server.pid is kept, so a later stop can still reach it", async () => {
     // AC: on "unknown" + alive touch nothing. Removing the file would orphan a server that may be ours: no later stop
@@ -563,10 +616,10 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     assert.ok(existsSync(pidFile()), "server.pid kept");
   });
 
-  test("server.pid with CRLF line ends and the right image: still ours, stopped", async () => {
+  test("a pretty-printed JSON record with CRLF line ends and the right name and start: ours, stopped", async () => {
     const s = proc();
     mkdirSync(tmp.home, { recursive: true });
-    writeFileSync(pidFile(), `${s.pid}\r\n${imageName(s.pid)}`);
+    writeFileSync(pidFile(), `${JSON.stringify(JSON.parse(pidRecord(s.pid)), null, 2).replaceAll("\n", "\r\n")}\r\n`);
     const r = await stop();
     assert.equal(r.stdout.trim(), `stopped server pid ${s.pid}`);
     assert.ok(await waitFor(() => !alive(s.pid)));
@@ -574,7 +627,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
 
   test("dead pid in the new format: nothing killed, database still stopped", async () => {
     mkdirSync(tmp.home, { recursive: true });
-    writeFileSync(pidFile(), pidRecord(DEAD_PID, "node.exe"));
+    writeFileSync(pidFile(), pidRecord(DEAD_PID, { name: "node.exe", start: "2001-01-01T00:00:00.0000000Z" }));
     const pm = proc(), bystander = proc();
     installPgctl(tmp.home, pgctl);
     writePostmaster(tmp.home, "inst1", pm.pid);
@@ -615,6 +668,23 @@ describe("stop: the pg0 database (stopDatabase)", () => {
       assert.deepEqual(pgctlCalls(tmp.dir), [["stop", "-D", data, "-m", "fast", "-w", "-t", "20"]]);
       // the watcher logs after pg_ctl returns, so the line can come a moment after both processes are gone
       assert.ok(await waitFor(() => /stopped idle server pid/.test(startLog())), `idle stop logged; ${startLog()}`);
+    });
+
+    test("idle stop: the user's own Hindsight and Postgres survive, ours are stopped", async () => {
+      const ours = pg(dataOf("inst1"));
+      writePostmaster(tmp.home, "inst1", ours.pid); // pg_ctl missing: the fallback decides
+      const theirPg = pg(join(tmp.dir, "user-postgres", "data"));
+      writePostmaster(tmp.home, "inst2", theirPg.pid);
+      const hindsight = spawn(copyNodeAs(tmp.dir, process.platform === "win32" ? "hindsight-api.exe" : "hindsight-api"), ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
+      procs.push(hindsight);
+      const r = await startWatched({ port: await freePort(), env: { PAVII_MEMORY_IDLE_STOP_MIN: "0.01" } });
+      assert.equal(r.stdout.trim(), "memory server: started");
+      assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
+      const pid = pidsIn(tmp.dir, "server-pid")[0];
+      assert.ok(await waitFor(() => !alive(pid) && !alive(ours.pid)), `ours stopped; ${startLog()}`);
+      assert.ok(await waitFor(() => /stopped idle server pid/.test(startLog())), startLog());
+      assert.ok(alive(theirPg.pid), "their postgres survives");
+      assert.ok(alive(hindsight.pid), "their hindsight survives");
     });
 
     test("a server that died by itself: the watcher stops its database", async () => {

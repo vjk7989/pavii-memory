@@ -1,10 +1,10 @@
 // start.mjs: ensureServer outcomes and the idle watcher, against a fake server (node + a preload, see helpers.mjs).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { basename } from "node:path";
-import { DEAD_PID, alive, fakeServerEnv, freePort, imageName, killQuietly, mockServer, pidRecord, pidsIn, releaseFakes, run, sleeper, stopChild, tempDir, waitFor } from "./helpers.mjs";
+import { DEAD_PID, alive, fakeServerEnv, freePort, killQuietly, mockServer, pidRecord, pidsIn, procInfoOf, releaseFakes, run, sleeper, stopChild, tempDir, waitFor } from "./helpers.mjs";
 
 let tmp, api, procs;
 const pidFile = () => join(tmp.home, "server.pid");
@@ -38,20 +38,28 @@ describe("ensureServer", () => {
     } finally { await srv.close(); }
   });
 
-  test("live pid in server.pid with its recorded image: starting, nothing spawned", async () => {
+  test("live pid whose record matches (same name and start): starting, nothing spawned", async () => {
     const s = sleeper(); procs.push(s);
     mkdirSync(tmp.home, { recursive: true });
-    writeFileSync(pidFile(), pidRecord(s.pid));
+    const rec = pidRecord(s.pid);
+    assert.ok(JSON.parse(rec).start, "fixture has a start time");
+    writeFileSync(pidFile(), rec);
     assert.equal((await startFake()).stdout.trim(), "memory server: starting");
     assert.ok(!spawned());
-    assert.equal(readFileSync(pidFile(), "utf8"), pidRecord(s.pid));
+    assert.equal(readFileSync(pidFile(), "utf8"), rec);
   });
 
-  for (const [name, second] of [["old format (bare pid)", null], ["empty image line", ""]]) {
-    test(`live pid, ${name}: no name to compare, so starting, nothing spawned`, async () => {
+  const unknownRecords = [
+    ["old one-line server.pid", (p) => String(p)],
+    ["old two-line server.pid", (p) => `${p}\nnode.exe`],
+    ["record without a start", (p) => JSON.stringify({ pid: p, name: "node.exe" })],
+    ["record without a name", (p) => JSON.stringify({ pid: p, start: "2001-01-01T00:00:00.0000000Z" })],
+  ];
+  for (const [name, make] of unknownRecords) {
+    test(`live pid, ${name}: nothing to compare, so starting, nothing spawned`, async () => {
       const s = sleeper(); procs.push(s);
       mkdirSync(tmp.home, { recursive: true });
-      const rec = second === null ? String(s.pid) : `${s.pid}\n${second}`;
+      const rec = make(s.pid);
       writeFileSync(pidFile(), rec);
       assert.equal((await startFake()).stdout.trim(), "memory server: starting");
       assert.ok(!spawned());
@@ -60,16 +68,16 @@ describe("ensureServer", () => {
     });
   }
 
-  for (const [name, image] of [["another program's image", "herdr-core.exe"], ["a garbage image line", "?? \t%%"]]) {
+  for (const [name, over] of [["the same name but a different start", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "herdr-core.exe" }]]) {
     test(`live pid with ${name} (pid reused): a new server starts, the other process is untouched`, async () => {
       const s = sleeper(); procs.push(s);
       mkdirSync(tmp.home, { recursive: true });
-      writeFileSync(pidFile(), pidRecord(s.pid, image));
+      writeFileSync(pidFile(), pidRecord(s.pid, over));
       assert.equal((await startFake()).stdout.trim(), "memory server: started");
       assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
       const fresh = pidsIn(tmp.dir, "server-pid")[0];
       assert.notEqual(fresh, s.pid);
-      assert.equal(readFileSync(pidFile(), "utf8").split("\n")[0], String(fresh));
+      assert.equal(JSON.parse(readFileSync(pidFile(), "utf8")).pid, fresh);
       assert.match(startLog(), new RegExp(`server.pid ${s.pid} now belongs to another program; not stopped`));
       assert.ok(alive(s.pid));
     });
@@ -77,7 +85,7 @@ describe("ensureServer", () => {
 
   test("dead pid in the new format does not block a start", async () => {
     mkdirSync(tmp.home, { recursive: true });
-    writeFileSync(pidFile(), pidRecord(DEAD_PID, "node.exe"));
+    writeFileSync(pidFile(), pidRecord(DEAD_PID, { name: "node.exe", start: "2001-01-01T00:00:00.0000000Z" }));
     assert.equal((await startFake()).stdout.trim(), "memory server: started");
   });
 
@@ -93,8 +101,10 @@ describe("ensureServer", () => {
     assert.ok(await waitFor(() => spawned(), 30_000), "fake server ran");
     const env = JSON.parse(readFileSync(join(tmp.dir, "server-env.json"), "utf8"));
     const serverPid = pidsIn(tmp.dir, "server-pid")[0];
-    assert.equal(readFileSync(pidFile(), "utf8"), `${serverPid}\n${imageName(serverPid)}`, "pid, then the server's image");
-    assert.equal(readFileSync(pidFile(), "utf8").split("\n")[1], basename(process.execPath).toLowerCase());
+    const rec = JSON.parse(readFileSync(pidFile(), "utf8"));
+    const now = procInfoOf(serverPid);
+    assert.deepEqual(rec, { pid: serverPid, name: now.name, start: now.start }, "pid, name and start of the running server");
+    assert.equal(rec.name, basename(process.execPath).toLowerCase());
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT, "true");
     assert.equal(env.HINDSIGHT_API_ENABLE_OBSERVATIONS, "false");
@@ -152,6 +162,36 @@ describe("ensureServer", () => {
   test("after a failed start (wrong path), a corrected command starts at once", async () => {
     await start({ PAVII_MEMORY_SERVER_CMD: join(tmp.dir, "missing.exe") });
     assert.equal((await startFake()).stdout.trim(), "memory server: started");
+  });
+});
+
+describe("a server run as a script is recorded from the running process", () => {
+  // macOS/Linux install a venv script (an interpreter running a file). Here: node running a .mjs through its shebang.
+  // Windows cannot start a script without a shell, so there the fake is node itself (an .exe), recorded the same way.
+  test("recorded at start, then `stop` finds the same name and start and stops it", async () => {
+    const env = fakeServerEnv(tmp.dir);
+    if (process.platform !== "win32") {
+      const script = join(tmp.dir, "hindsight-api.mjs");
+      writeFileSync(script, [
+        `#!${process.execPath}`,
+        'import { appendFileSync, existsSync } from "node:fs"; import { createServer } from "node:http"; import { join } from "node:path";',
+        "const dir = process.env.FAKE_DIR;",
+        'setInterval(() => { if (!existsSync(join(dir, "alive"))) process.exit(0); }, 200);',
+        'appendFileSync(join(dir, "server-pid"), process.pid + "\\n");',
+        'createServer((q, s) => { s.writeHead(q.url === "/health" ? 200 : 404); s.end("{}"); }).listen(Number(process.env.HINDSIGHT_API_PORT), process.env.HINDSIGHT_API_HOST);',
+      ].join("\n"));
+      chmodSync(script, 0o755);
+      env.PAVII_MEMORY_SERVER_CMD = script;
+    }
+    assert.equal((await start(env)).stdout.trim(), "memory server: started");
+    assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
+    const pid = pidsIn(tmp.dir, "server-pid")[0];
+    const rec = JSON.parse(readFileSync(pidFile(), "utf8"));
+    assert.equal(rec.pid, pid);
+    assert.equal(rec.name, procInfoOf(pid).name, "the name is read from the running process, not from the command");
+    const r = await run("cli.mjs", ["stop"], { env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: api } });
+    assert.equal(r.stdout.trim(), `stopped server pid ${pid}`);
+    assert.ok(await waitFor(() => !alive(pid)));
   });
 });
 
