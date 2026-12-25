@@ -1,10 +1,11 @@
 // Shared test helpers (no tests here). Every test runs with its own PAVII_MEMORY_HOME under the scratch folder and a
 // PAVII_MEMORY_API that points at a mock server started by the test, never at the default 127.0.0.1:9077.
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { after, afterEach, beforeEach } from "node:test";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -113,6 +114,7 @@ export async function waitFor(fn, timeout = 30_000, step = 50) {
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** {name, start, cmd} of a live pid, or null: the same lookup as procInfo in src/start.mjs (not exported there). */
 export function procInfoOf(pid) {
+  if (!alive(pid)) return null; // no need to start PowerShell or ps for a dead pid
   let name, start, cmd;
   try {
     if (process.platform === "win32") {
@@ -318,4 +320,40 @@ export function copyNodeAs(holderDir, name) {
   copyFileSync(process.execPath, p);
   if (process.platform !== "win32") chmodSync(p, 0o755);
   return p;
+}
+
+// ---- cli stop and the database -----------------------------------------------------------------------------------
+/** Hooks and fixtures for the `cli.mjs stop` database tests; call inside their describe. `tmp` is new for every test. */
+export function stopDbFixture() {
+  const tmp = {}, procs = [];
+  const holder = tempDir(), pgctl = fakePgctlSource(holder.dir), pgsrc = fakePostgresSource(holder.dir);
+  let srv, projDir;
+  after(() => holder.cleanup());
+  beforeEach(async () => {
+    Object.assign(tmp, tempDir());
+    projDir = join(tmp.dir, "myproj");
+    mkdirSync(projDir, { recursive: true });
+    procs.length = 0;
+    srv = await mockServer();
+  });
+  afterEach(async () => {
+    for (const p of procs) stopChild(p);
+    await srv.close();
+    await tmp.cleanup();
+  });
+
+  const startLog = () => { try { return readFileSync(join(tmp.home, "logs", "start.log"), "utf8"); } catch { return ""; } };
+  const env = (extra = {}) => fakeServerEnv(tmp.dir, extra);
+  const stop = (extra) => run("cli.mjs", ["stop"], { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: srv.url, ...env(extra) } });
+  const pidFile = () => join(tmp.home, "server.pid");
+  const preBoot = (p) => { const t = (Date.now() - uptime() * 1000 - 3_600_000) / 1000; utimesSync(p, t, t); };
+  /** A detached sleeper standing in for an orphaned postgres. */
+  const proc = () => { const p = sleeper({ detached: true }); procs.push(p); return p; };
+  /** A live "server" and its fresh server.pid. */
+  function server() { const s = proc(); mkdirSync(tmp.home, { recursive: true }); writeFileSync(pidFile(), pidRecord(s.pid)); return s; }
+  const dataOf = (inst) => join(tmp.home, "pg0", "instances", inst, "data");
+  /** A detached postgres(.exe) whose command line holds `-D <data>` (default: our instance inst1). */
+  const pg = (data = dataOf("inst1")) => { const p = postmaster(pgsrc, data); procs.push(p); return p; };
+  const startWatched = (extra) => run("start.mjs", [], { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: `http://127.0.0.1:${extra.port}`, ...env({ FAKE_FAST_SLEEP: "150", ...extra.env }) } });
+  return { tmp, procs, startLog, pgctl, stop, pidFile, preBoot, proc, server, dataOf, pg, startWatched };
 }

@@ -212,8 +212,9 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
 
   test("PAVII_MEMORY_IDLE_STOP_MIN=0 never stops it", async () => {
     await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0" });
-    assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
-    await new Promise((r) => setTimeout(r, 2000));
+    // wait for both to be up (under load the watcher can take a while to start), then watch for 2 s: nothing may stop
+    assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1 && pidsIn(tmp.dir, "watcher-pid").length === 1, 30_000), "server and watcher started");
+    await new Promise((r) => setTimeout(r, 2000)); // observation window: about 13 watcher rounds at 150 ms
     assert.ok(alive(pidsIn(tmp.dir, "server-pid")[0]));
     assert.ok(alive(pidsIn(tmp.dir, "watcher-pid")[0]));
   });
