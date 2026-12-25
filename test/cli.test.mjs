@@ -551,7 +551,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     assert.ok(alive(hindsight.pid), "their hindsight (not in server.pid) survives");
   });
 
-  for (const [name, over] of [["the same name but a different start (pid reused)", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "herdr-core.exe" }]]) {
+  for (const [name, over] of [["the same name but a different start (pid reused)", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "other-program.exe" }]]) {
     test(`live server.pid with ${name}: process survives, database still stopped, logged`, async () => {
       const s = proc(), pm = proc();
       mkdirSync(tmp.home, { recursive: true });

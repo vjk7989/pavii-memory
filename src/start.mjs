@@ -173,6 +173,18 @@ async function watch(pid) {
   }
 }
 
+/** What ensureServer would find, read only: "up", "starting", "no-command", "low-memory" or "stopped". */
+// Keep its checks and their order in step with ensureServer.
+export async function serverState() {
+  if (await serverUp()) return "up";
+  const pid = serverPid();
+  if (pid && alive(pid) && ownerOf(pid) !== "other") return "starting";
+  if (!config.serverCmd) return "no-command";
+  if (freemem() < MIN_FREE) return "low-memory";
+  return Date.now() - mtime(LOCK) <= LOCK_TTL_MS ? "starting" : "stopped"; // a missing lock has mtime 0
+}
+
+// Keep its checks and their order in step with serverState.
 export async function ensureServer() {
   if (await serverUp()) return "running";
   const pid = serverPid();

@@ -71,6 +71,7 @@ The engine starts on its own when a session starts and stops after 60 minutes wi
 
 ```
 node ~/pavii-memory/src/cli.mjs status                 server, bank, memory count, tokens used today
+node ~/pavii-memory/src/cli.mjs status --json          one JSON line: name, version, server, api, bank, memories, stats, tokensToday, dailyTokens, paused
 node ~/pavii-memory/src/cli.mjs pause | resume         stop or restart saving and recall
 node ~/pavii-memory/src/cli.mjs forget session <id>    delete one session's memories
 node ~/pavii-memory/src/cli.mjs forget project --yes   delete this project's memory bank
