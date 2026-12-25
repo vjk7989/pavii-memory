@@ -68,7 +68,7 @@ describe("ensureServer", () => {
     });
   }
 
-  for (const [name, over] of [["the same name but a different start", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "herdr-core.exe" }]]) {
+  for (const [name, over] of [["the same name but a different start", { start: "2001-01-01T00:00:00.0000000Z" }], ["another program's name", { name: "other-program.exe" }]]) {
     test(`live pid with ${name} (pid reused): a new server starts, the other process is untouched`, async () => {
       const s = sleeper(); procs.push(s);
       mkdirSync(tmp.home, { recursive: true });

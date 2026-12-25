@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // User commands; see USAGE.
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { config, DISPLAY_NAME, NAME } from "./config.mjs";
 import { loadState, spentToday } from "./saver.mjs";
-import { ensureServer, serverUp, stopServer } from "./start.mjs";
+import { ensureServer, serverState, serverUp, stopServer } from "./start.mjs";
 
 const USAGE = `usage: ${NAME} <command>   (${DISPLAY_NAME})
-  status                               server, bank, stats, tokens today, paused
+  status [--json]                      server, bank, stats, tokens today, paused
   pause | resume                       turn memory off or on
   start | stop                         start or stop the memory server
   forget session <id> [--bank NAME]    delete what one session saved
@@ -37,13 +37,26 @@ async function documentIds(bank) {
   }
 }
 
+const numericStats = async () => Object.fromEntries(Object.entries(await call(`${bankUrl(config.bank)}/stats`)).filter(([, v]) => typeof v === "number"));
+
+async function statusJson() {
+  const server = await serverState();
+  const stats = server === "up" ? await numericStats().catch(() => null) : null;
+  const s = spentToday();
+  console.log(JSON.stringify({
+    name: NAME, version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+    server, api: config.api, bank: config.bank, memories: stats?.total_nodes ?? null, stats,
+    tokensToday: s.input + s.output, dailyTokens: config.dailyTokens, paused: existsSync(PAUSE),
+  }));
+}
+
 async function status() {
   const up = await serverUp();
   console.log(`server: ${up ? "up" : "down"} (${config.api})`);
   console.log(`bank: ${config.bank}`);
   if (up) {
     try {
-      const stats = Object.entries(await call(`${bankUrl(config.bank)}/stats`)).filter(([, v]) => typeof v === "number");
+      const stats = Object.entries(await numericStats());
       console.log(`stats: ${stats.map(([k, v]) => `${k}=${v}`).join(" ")}`);
     } catch (e) { console.log(`stats: not available (${e.message})`); }
   }
@@ -76,10 +89,10 @@ async function forgetProject(bank, yes) {
 }
 
 async function main() {
-  const { values, positionals } = parseArgs({ options: { bank: { type: "string" }, yes: { type: "boolean" } }, allowPositionals: true });
+  const { values, positionals } = parseArgs({ options: { bank: { type: "string" }, json: { type: "boolean" }, yes: { type: "boolean" } }, allowPositionals: true });
   const [command, target, id] = positionals;
   const bank = values.bank || config.bank;
-  if (command === "status") await status();
+  if (command === "status") await (values.json ? statusJson() : status());
   else if (command === "pause") { mkdirSync(config.home, { recursive: true }); writeFileSync(PAUSE, ""); console.log("paused"); }
   else if (command === "resume") { rmSync(PAUSE, { force: true }); console.log("resumed"); }
   else if (command === "start") {
