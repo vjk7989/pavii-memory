@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -111,7 +111,28 @@ export async function waitFor(fn, timeout = 30_000, step = 50) {
 }
 
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-export const killQuietly = (pid) => { try { if (pid) process.kill(pid); } catch {} };
+/** Lower-cased executable name of a live pid, or "" (the same lookup src/start.mjs uses). */
+export function imageName(pid) {
+  try {
+    if (process.platform === "win32") {
+      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+      return (/^"([^"]+)"/.exec(r.stdout)?.[1] ?? "").toLowerCase();
+    }
+    const r = spawnSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8" });
+    return basename(r.stdout.trim()).toLowerCase();
+  } catch { return ""; }
+}
+/** server.pid in the current format: pid, then the executable name recorded at start. */
+export const pidRecord = (pid, image = imageName(pid)) => `${pid}\n${image}`;
+
+// A pid recorded in a file can be reused by an unrelated program (the user's own tools run on this machine), so a
+// kill by pid number happens only when the process is one of the test's executables: node or its postgres copy.
+const TEST_IMAGES = new Set([basename(process.execPath).toLowerCase(), "node", "node.exe", "postgres", "postgres.exe"]);
+export const killQuietly = (pid) => {
+  try { if (Number.isInteger(pid) && pid > 0 && pid !== DEAD_PID && TEST_IMAGES.has(imageName(pid))) process.kill(pid); } catch {}
+};
+/** Stop a process the test spawned itself, through its handle (never a reused pid). */
+export const stopChild = (c) => { try { if (c.exitCode === null && c.signalCode === null) c.kill(); } catch {} };
 
 /** A pid that no process has (far above any real pid limit on Windows, Linux or macOS). */
 export const DEAD_PID = 2147483644;
@@ -151,12 +172,22 @@ if (/^pg_ctl(\.exe)?$/i.test(path.basename(process.execPath)) && process.env.FAK
 const dir = process.env.FAKE_DIR;
 const args = process.argv.slice(1);
 const note = (f, v) => fs.appendFileSync(path.join(dir, f), v + "\n");
+// the test ends by removing this token: the fake server and the watcher then exit by themselves, so teardown never
+// kills by a pid number that may have been reused
+const leaveWithTest = () => {
+  const token = path.join(dir, "alive");
+  const check = () => { if (!fs.existsSync(token)) process.exit(0); };
+  check();
+  setInterval(check, 200).unref();
+};
 if (dir && args.length === 0) {
+  leaveWithTest();
   fs.writeFileSync(path.join(dir, "server-env.json"), JSON.stringify(process.env));
   note("server-pid", process.pid);
   require("http").createServer((q, s) => { s.writeHead(q.url === "/health" ? 200 : 404); s.end("{}"); })
     .listen(Number(process.env.HINDSIGHT_API_PORT), process.env.HINDSIGHT_API_HOST);
 } else if (dir && args[1] === "watch") {
+  leaveWithTest();
   note("watcher-pid", process.pid);
   if (process.env.FAKE_FAST_SLEEP) {
     const tp = require("timers/promises"), orig = tp.setTimeout, ms = Number(process.env.FAKE_FAST_SLEEP);
@@ -174,18 +205,22 @@ export function fakeServerEnv(dir, extra = {}) {
   const p = join(dir, "fake-preload.cjs");
   writeFileSync(p, PRELOAD);
   writeFileSync(join(dir, "fake-pgctl.cjs"), PGCTL);
+  writeFileSync(join(dir, "alive"), "");
   return { PAVII_MEMORY_SERVER_CMD: process.execPath, NODE_OPTIONS: `--require "${p.replace(/\\/g, "/")}"`, FAKE_DIR: dir,
     FAKE_PGCTL_JS: join(dir, "fake-pgctl.cjs"), ...extra };
 }
 export const pidsIn = (dir, file) => { try { return readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean).map(Number); } catch { return []; } };
-/** Pids the test must stop: those the preload recorded in `dir`, plus <home>/server.pid (written by start.mjs before
- *  it reports "started", so a server still booting when the test ends is not missed). Positive integers only. */
-export function fakePids(dir, home) {
-  const pids = ["server-pid", "watcher-pid", "child-pid", "parent-pid"].flatMap((f) => pidsIn(dir, f));
-  if (home) pids.push(...pidsIn(home, "server.pid"));
-  return pids.filter((p) => Number.isInteger(p) && p > 0 && p !== DEAD_PID);
+/** Pids the preload recorded in `dir`. Positive integers only. */
+export function fakePids(dir) {
+  return ["server-pid", "watcher-pid"].flatMap((f) => pidsIn(dir, f)).filter((p) => Number.isInteger(p) && p > 0 && p !== DEAD_PID);
 }
-export function killFakes(dir, home) { for (const pid of fakePids(dir, home)) killQuietly(pid); }
+/** End the fakes of one test: remove their token so they exit, wait, then (image-checked) kill any that did not. */
+export async function releaseFakes(dir) {
+  rmSync(join(dir, "alive"), { force: true });
+  const left = await waitFor(() => fakePids(dir).every((p) => !alive(p)), 10_000);
+  if (!left) for (const p of fakePids(dir)) if (alive(p)) killQuietly(p);
+  await waitFor(() => fakePids(dir).every((p) => !alive(p)), 10_000);
+}
 
 // ---- fake pg0 Postgres -------------------------------------------------------------------------------------------
 // stopDatabase() runs <home>/pg0/installation/<v>/bin/pg_ctl(.exe) with no shell. The fake records its arguments in
@@ -242,4 +277,16 @@ export function expectedBank(root) {
   if (process.platform === "win32") p = p.toLowerCase();
   const readable = p.slice(p.lastIndexOf("/") + 1).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 40);
   return `pavii-memory::${readable}-${createHash("sha256").update(p).digest("hex").slice(0, 8)}`;
+}
+
+/** A copy of node named postgres(.exe), so a fake postmaster has a postgres image name. */
+export function fakePostgresSource(holderDir) {
+  const p = join(holderDir, process.platform === "win32" ? "postgres.exe" : "postgres");
+  copyFileSync(process.execPath, p);
+  if (process.platform !== "win32") chmodSync(p, 0o755);
+  return p;
+}
+/** A long-running process whose image starts with "postgres" (the fallback kills only those). */
+export function postmaster(source, opts = {}) {
+  return spawn(source, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore", windowsHide: true, detached: true, ...opts });
 }

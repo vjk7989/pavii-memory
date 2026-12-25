@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, fakeServerEnv, freePort, fakePids, killFakes, killQuietly, mockServer, pidsIn, run, sleeper, tempDir, waitFor } from "./helpers.mjs";
+import { basename } from "node:path";
+import { DEAD_PID, alive, fakeServerEnv, freePort, imageName, killQuietly, mockServer, pidRecord, pidsIn, releaseFakes, run, sleeper, stopChild, tempDir, waitFor } from "./helpers.mjs";
 
 let tmp, api, procs;
 const pidFile = () => join(tmp.home, "server.pid");
@@ -14,10 +15,8 @@ const startFake = (extra = {}) => start(fakeServerEnv(tmp.dir, extra));
 
 beforeEach(async () => { tmp = tempDir(); api = `http://127.0.0.1:${await freePort()}`; procs = []; });
 afterEach(async () => {
-  const pids = fakePids(tmp.dir, tmp.home);
-  killFakes(tmp.dir, tmp.home);
-  for (const p of procs) killQuietly(p.pid);
-  await waitFor(() => pids.every((p) => !alive(p)), 30_000);
+  await releaseFakes(tmp.dir);
+  for (const p of procs) stopChild(p);
   await tmp.cleanup();
 });
 
@@ -39,13 +38,47 @@ describe("ensureServer", () => {
     } finally { await srv.close(); }
   });
 
-  test("live pid in server.pid: starting, nothing spawned", async () => {
+  test("live pid in server.pid with its recorded image: starting, nothing spawned", async () => {
     const s = sleeper(); procs.push(s);
     mkdirSync(tmp.home, { recursive: true });
-    writeFileSync(pidFile(), String(s.pid));
+    writeFileSync(pidFile(), pidRecord(s.pid));
     assert.equal((await startFake()).stdout.trim(), "memory server: starting");
     assert.ok(!spawned());
-    assert.equal(readFileSync(pidFile(), "utf8"), String(s.pid));
+    assert.equal(readFileSync(pidFile(), "utf8"), pidRecord(s.pid));
+  });
+
+  for (const [name, second] of [["old format (bare pid)", null], ["empty image line", ""]]) {
+    test(`live pid, ${name}: no name to compare, so starting, nothing spawned`, async () => {
+      const s = sleeper(); procs.push(s);
+      mkdirSync(tmp.home, { recursive: true });
+      const rec = second === null ? String(s.pid) : `${s.pid}\n${second}`;
+      writeFileSync(pidFile(), rec);
+      assert.equal((await startFake()).stdout.trim(), "memory server: starting");
+      assert.ok(!spawned());
+      assert.equal(readFileSync(pidFile(), "utf8"), rec);
+      assert.ok(alive(s.pid));
+    });
+  }
+
+  for (const [name, image] of [["another program's image", "herdr-core.exe"], ["a garbage image line", "?? \t%%"]]) {
+    test(`live pid with ${name} (pid reused): a new server starts, the other process is untouched`, async () => {
+      const s = sleeper(); procs.push(s);
+      mkdirSync(tmp.home, { recursive: true });
+      writeFileSync(pidFile(), pidRecord(s.pid, image));
+      assert.equal((await startFake()).stdout.trim(), "memory server: started");
+      assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
+      const fresh = pidsIn(tmp.dir, "server-pid")[0];
+      assert.notEqual(fresh, s.pid);
+      assert.equal(readFileSync(pidFile(), "utf8").split("\n")[0], String(fresh));
+      assert.match(startLog(), new RegExp(`server.pid ${s.pid} now belongs to another program; not stopped`));
+      assert.ok(alive(s.pid));
+    });
+  }
+
+  test("dead pid in the new format does not block a start", async () => {
+    mkdirSync(tmp.home, { recursive: true });
+    writeFileSync(pidFile(), pidRecord(DEAD_PID, "node.exe"));
+    assert.equal((await startFake()).stdout.trim(), "memory server: started");
   });
 
   test("dead pid in server.pid does not block a start", async () => {
@@ -59,7 +92,9 @@ describe("ensureServer", () => {
     assert.equal(r.stdout.trim(), "memory server: started");
     assert.ok(await waitFor(() => spawned(), 30_000), "fake server ran");
     const env = JSON.parse(readFileSync(join(tmp.dir, "server-env.json"), "utf8"));
-    assert.equal(readFileSync(pidFile(), "utf8"), String(pidsIn(tmp.dir, "server-pid")[0]));
+    const serverPid = pidsIn(tmp.dir, "server-pid")[0];
+    assert.equal(readFileSync(pidFile(), "utf8"), `${serverPid}\n${imageName(serverPid)}`, "pid, then the server's image");
+    assert.equal(readFileSync(pidFile(), "utf8").split("\n")[1], basename(process.execPath).toLowerCase());
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT, "true");
     assert.equal(env.HINDSIGHT_API_ENABLE_OBSERVATIONS, "false");
@@ -159,7 +194,7 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const other = sleeper(); procs.push(other);
-    writeFileSync(pidFile(), String(other.pid));
+    writeFileSync(pidFile(), pidRecord(other.pid));
     assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 30_000), "watcher exits");
     assert.ok(alive(pid) && alive(other.pid));
   });

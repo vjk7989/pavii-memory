@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFile
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, bankOf, expectedBank, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePids, killFakes, killQuietly, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
+import { DEAD_PID, alive, bankOf, expectedBank, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePostgresSource, imageName, killQuietly, pidRecord, postmaster, releaseFakes, stopChild, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
 
 let tmp, srv, projDir, procs, docs, deleted;
 const sessions = () => join(tmp.home, "sessions");
@@ -46,7 +46,7 @@ beforeEach(async () => {
   srv = await mockServer(handler);
 });
 afterEach(async () => {
-  for (const p of procs) killQuietly(p.pid);
+  for (const p of procs) if (typeof p.kill === "function") stopChild(p); else killQuietly(p.pid); // grandchildren: image-checked
   await srv.close();
   await tmp.cleanup();
 });
@@ -313,7 +313,7 @@ describe("cli: stop", () => {
     assert.ok(await waitFor(() => existsSync(childPidFile) && readFileSync(childPidFile, "utf8")));
     const childPid = Number(readFileSync(childPidFile, "utf8"));
     procs.push({ pid: childPid });
-    writePid(parent.pid);
+    writePid(pidRecord(parent.pid));
     mkdirSync(join(tmp.home, "start.lock"));
     const r = await cli(["stop"]);
     assert.equal(r.code, 0);
@@ -340,7 +340,7 @@ describe("cli: stop", () => {
 
   test("server.pid from before the last boot: live process with that pid is not killed", async () => {
     const victim = sleeper(); procs.push(victim);
-    writePid(victim.pid);
+    writePid(pidRecord(victim.pid));
     const t = (Date.now() - uptime() * 1000 - 3_600_000) / 1000;
     utimesSync(pidFile(), t, t);
     const r = await cli(["stop"]);
@@ -362,8 +362,8 @@ describe("cli: stop", () => {
 });
 
 describe("stop: the pg0 database (stopDatabase)", () => {
-  let holder, pgctl;
-  before(() => { holder = tempDir(); pgctl = fakePgctlSource(holder.dir); });
+  let holder, pgctl, pgsrc;
+  before(() => { holder = tempDir(); pgctl = fakePgctlSource(holder.dir); pgsrc = fakePostgresSource(holder.dir); });
   after(() => holder.cleanup());
 
   const startLog = () => { try { return readFileSync(join(tmp.home, "logs", "start.log"), "utf8"); } catch { return ""; } };
@@ -374,7 +374,9 @@ describe("stop: the pg0 database (stopDatabase)", () => {
   /** A detached sleeper standing in for an orphaned postgres. */
   const proc = () => { const p = sleeper({ detached: true }); procs.push(p); return p; };
   /** A live "server" and its fresh server.pid. */
-  function server() { const s = proc(); mkdirSync(tmp.home, { recursive: true }); writeFileSync(pidFile(), String(s.pid)); return s; }
+  function server() { const s = proc(); mkdirSync(tmp.home, { recursive: true }); writeFileSync(pidFile(), pidRecord(s.pid)); return s; }
+  /** A detached process whose image is postgres(.exe): the only kind the fallback may kill. */
+  const pg = () => { const p = postmaster(pgsrc); procs.push(p); return p; };
 
   test("pg_ctl stop is called with the instance's -D and the fast/wait options; the database stops", async () => {
     const s = server(), pm = proc();
@@ -418,7 +420,8 @@ describe("stop: the pg0 database (stopDatabase)", () => {
   });
 
   test("pg_ctl missing: the postmaster's process tree is killed instead", async () => {
-    server(); const pm = proc();
+    server(); const pm = pg();
+    assert.ok(await waitFor(() => imageName(pm.pid).startsWith("postgres")), "fixture is a postgres image");
     writePostmaster(tmp.home, "inst1", pm.pid);
     const r = await stop();
     assert.equal(r.code, 0);
@@ -427,14 +430,14 @@ describe("stop: the pg0 database (stopDatabase)", () => {
   });
 
   test("pg_ctl missing, CRLF postmaster.pid (Windows line ends): the fallback still finds the pid", async () => {
-    server(); const pm = proc();
+    server(); const pm = pg();
     writePostmaster(tmp.home, "inst1", pm.pid, `${pm.pid}\r\nC:\\pg\\data\r\n`);
     await stop();
     assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
   });
 
   test("pg_ctl fails (exit 1): the postmaster is killed instead", async () => {
-    server(); const pm = proc();
+    server(); const pm = pg();
     installPgctl(tmp.home, pgctl);
     writePostmaster(tmp.home, "inst1", pm.pid);
     await stop({ FAKE_PGCTL_FAIL: "1" });
@@ -502,6 +505,86 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     assert.ok(alive(pm.pid));
   });
 
+  test("pg_ctl missing, postmaster pid is not postgres (reused): not killed, logged", async () => {
+    server(); const other = proc(); // a node process
+    writePostmaster(tmp.home, "inst1", other.pid);
+    const r = await stop();
+    assert.equal(r.code, 0);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(other.pid));
+    assert.match(startLog(), new RegExp(`postmaster pid ${other.pid} is not postgres; not killed`));
+    assert.doesNotMatch(startLog(), /kill of pid/);
+  });
+
+  for (const [name, image] of [["another program's image", "herdr-core.exe"], ["a garbage image line", "?? \t%%"]]) {
+    test(`live server.pid with ${name}: process survives, database still stopped, logged`, async () => {
+      const s = proc(), pm = proc();
+      mkdirSync(tmp.home, { recursive: true });
+      writeFileSync(pidFile(), pidRecord(s.pid, image));
+      installPgctl(tmp.home, pgctl);
+      writePostmaster(tmp.home, "inst1", pm.pid);
+      const r = await stop();
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
+      assert.equal(pgctlCalls(tmp.dir).length, 1, "database stopped");
+      assert.ok(await waitFor(() => !alive(pm.pid)));
+      assert.ok(alive(s.pid), "the other program is not killed");
+      assert.match(startLog(), new RegExp(`server.pid ${s.pid} now belongs to another program; not stopped`));
+      assert.ok(!existsSync(pidFile()));
+    });
+  }
+
+  for (const [name, rec] of [["old format (bare pid)", (p) => String(p)], ["empty image line", (p) => `${p}\n`]]) {
+    test(`live server.pid, ${name}: nothing killed, database left alone`, async () => {
+      const s = proc(), pm = proc();
+      mkdirSync(tmp.home, { recursive: true });
+      writeFileSync(pidFile(), rec(s.pid));
+      installPgctl(tmp.home, pgctl);
+      writePostmaster(tmp.home, "inst1", pm.pid);
+      const r = await stop();
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
+      assert.deepEqual(pgctlCalls(tmp.dir), []);
+      await new Promise((res) => setTimeout(res, 300));
+      assert.ok(alive(s.pid) && alive(pm.pid));
+      assert.match(startLog(), new RegExp(`server\\.pid ${s.pid}: could not confirm it is the server; not stopped`));
+      assert.doesNotMatch(startLog(), /belongs to another program/);
+    });
+  }
+
+  test("live server.pid with no image to compare (unknown): server.pid is kept, so a later stop can still reach it", async () => {
+    // AC: on "unknown" + alive touch nothing. Removing the file would orphan a server that may be ours: no later stop
+    // or idle watcher could find it again.
+    const s = proc();
+    mkdirSync(tmp.home, { recursive: true });
+    writeFileSync(pidFile(), String(s.pid));
+    await stop();
+    assert.ok(alive(s.pid));
+    assert.ok(existsSync(pidFile()), "server.pid kept");
+  });
+
+  test("server.pid with CRLF line ends and the right image: still ours, stopped", async () => {
+    const s = proc();
+    mkdirSync(tmp.home, { recursive: true });
+    writeFileSync(pidFile(), `${s.pid}\r\n${imageName(s.pid)}`);
+    const r = await stop();
+    assert.equal(r.stdout.trim(), `stopped server pid ${s.pid}`);
+    assert.ok(await waitFor(() => !alive(s.pid)));
+  });
+
+  test("dead pid in the new format: nothing killed, database still stopped", async () => {
+    mkdirSync(tmp.home, { recursive: true });
+    writeFileSync(pidFile(), pidRecord(DEAD_PID, "node.exe"));
+    const pm = proc(), bystander = proc();
+    installPgctl(tmp.home, pgctl);
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    const r = await stop();
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
+    assert.equal(pgctlCalls(tmp.dir).length, 1);
+    assert.ok(alive(bystander.pid));
+    assert.ok(!existsSync(pidFile()));
+  });
+
   test("server already dead (fresh server.pid): the database is still stopped", async () => {
     mkdirSync(tmp.home, { recursive: true });
     writeFileSync(pidFile(), String(DEAD_PID));
@@ -517,11 +600,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
 
   describe("idle watcher", () => {
     const startWatched = (extra) => run("start.mjs", [], { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: `http://127.0.0.1:${extra.port}`, ...env({ FAKE_FAST_SLEEP: "150", ...extra.env }) } });
-    afterEach(async () => {
-      const pids = fakePids(tmp.dir, tmp.home);
-      killFakes(tmp.dir, tmp.home);
-      await waitFor(() => pids.every((p) => !alive(p)), 30_000);
-    });
+    afterEach(async () => { await releaseFakes(tmp.dir); });
 
     test("an idle stop also stops the database", async () => {
       const pm = proc();

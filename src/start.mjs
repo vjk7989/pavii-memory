@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, freemem, setPriority, uptime } from "node:os";
-import { join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.mjs";
@@ -58,10 +58,32 @@ const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 /** Pid of the server started here, or 0. A file from before the last boot is ignored: the number may be reused. */
 function serverPid() {
   if (!thisBoot(PID)) return 0;
-  try { const pid = Number(readFileSync(PID, "utf8")); return Number.isInteger(pid) && pid > 0 ? pid : 0; } catch { return 0; }
+  try { const pid = Number(readFileSync(PID, "utf8").split("\n")[0]); return Number.isInteger(pid) && pid > 0 ? pid : 0; } catch { return 0; }
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Lower-cased executable name of a live pid, or "". A pid can be reused, so it is checked before any kill. */
+function imageOf(pid) {
+  try {
+    if (process.platform === "win32") {
+      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+      return (/^"([^"]+)"/.exec(r.stdout)?.[1] ?? "").toLowerCase(); // no such pid: an unquoted INFO line
+    }
+    const r = spawnSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8" });
+    return basename(r.stdout.trim()).toLowerCase();
+  } catch { return ""; }
+}
+
+/** Whose is the live pid from server.pid: "ours", "other", or "unknown" (no executable name to compare). */
+function ownerOf(pid) {
+  let image;
+  try { image = readFileSync(PID, "utf8").split("\n")[1]; } catch {} // the server's executable, recorded at start
+  const now = imageOf(pid);
+  if (!image || !now) return "unknown";
+  return now === image ? "ours" : "other";
+}
+const logNotOurs = (pid) => log(`server.pid ${pid} now belongs to another program; not stopped`);
 
 // The server has children (its database), so the whole tree goes. Elsewhere than Windows it leads its own group.
 function killTree(pid) {
@@ -85,7 +107,9 @@ function stopDatabase() {
     if (stopped) { log(`stopped database ${name}`); continue; }
     let pid = 0;
     try { pid = Number(readFileSync(file, "utf8").split("\n")[0]); } catch {}
-    if (Number.isInteger(pid) && pid > 0 && alive(pid)) log(`pg_ctl could not stop database ${name}; kill of pid ${pid} ${killTree(pid) ? "done" : "failed"}`);
+    if (!(Number.isInteger(pid) && pid > 0 && alive(pid))) continue;
+    if (!imageOf(pid).startsWith("postgres")) { log(`postmaster pid ${pid} is not postgres; not killed`); continue; }
+    log(`pg_ctl could not stop database ${name}; kill of pid ${pid} ${killTree(pid) ? "done" : "failed"}`);
   }
 }
 
@@ -94,7 +118,14 @@ export function stopServer() {
   const pid = serverPid();
   let stopped = 0;
   if (pid) {
-    if (killTree(pid)) stopped = pid;
+    const owner = ownerOf(pid);
+    if (owner === "ours") {
+      if (killTree(pid)) stopped = pid;
+    } else if (alive(pid)) {
+      // with no name to compare, it may still be our server: leave it, its file and its database alone
+      if (owner === "unknown") { log(`server.pid ${pid}: could not confirm it is the server; not stopped`); return 0; }
+      logNotOurs(pid);
+    }
     stopDatabase(); // also when the server had already died
     if (stopped) rmSync(LOCK, { recursive: true, force: true }); // unlocked, so it can start again at once
   }
@@ -118,7 +149,11 @@ async function watch(pid) {
 export async function ensureServer() {
   if (await serverUp()) return "running";
   const pid = serverPid();
-  if (pid && alive(pid)) return "starting"; // busy or still loading: never a second server
+  if (pid && alive(pid)) {
+    if (ownerOf(pid) !== "other") return "starting"; // busy or still loading: never a second server
+    logNotOurs(pid); // the number was reused: our server is gone
+    rmSync(PID, { force: true });
+  }
   if (!config.serverCmd) { log("not started: PAVII_MEMORY_SERVER_CMD is not set"); return "no-command"; }
   if (freemem() < MIN_FREE) { log(`not started: only ${(freemem() / 1024 ** 3).toFixed(2)} GB free (need 1.5)`); return "low-memory"; }
   mkdirSync(LOGS, { recursive: true });
@@ -147,7 +182,13 @@ export async function ensureServer() {
   }
   try { setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
   child.unref();
-  writeFileSync(PID, String(child.pid));
+  let image = imageOf(child.pid);
+  for (let i = 0; !image && i < 5; i++) { await sleep(100); image = imageOf(child.pid); }
+  if (!image) { // known limit: a script run by an interpreter has the interpreter's image, not this name
+    image = basename(config.serverCmd).toLowerCase();
+    if (process.platform === "win32" && !extname(image)) image += ".exe";
+  }
+  writeFileSync(PID, `${child.pid}\n${image}`);
   spawn(process.execPath, [fileURLToPath(import.meta.url), "watch", String(child.pid)], { cwd: config.home, detached: true, windowsHide: true, stdio: "ignore" }).unref();
   log(`started server pid ${child.pid}`);
   return "started";
