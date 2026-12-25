@@ -17,9 +17,9 @@
 
 1. **Save.** After every 10 prompts (or when you've been idle, or the session ends), Pavii Memory reads the newest turns of the session, and only those. Older history is never re-sent. If a session crashes, its unsaved turns are saved when the next session starts.
 2. **Mask.** Before anything is sent, Pavii Memory drops tool calls and their output, automated notices and other sessions' reports, shortens long pastes, and replaces anything shaped like a secret with `[MASKED]`. That covers private keys, common API key and token formats, and values after `password=`, `token:`, `api_key=` and similar.
-3. **Extract.** The AI model *you* configure for Hindsight turns the cleaned text into short facts. That can be your own API key or a local model. A daily token limit (150,000 by default) caps what saving can spend; turns over the limit wait for the next day. This is the only step where text leaves your computer, and it goes only to that model.
-4. **Store.** Hindsight keeps the facts and their search vectors in a local database, one memory bank per project folder.
-5. **Recall.** On each prompt, Pavii Memory asks Hindsight for the 5 best-matching facts (about 600 tokens at most) and adds them to the prompt, dated and marked as a record of the past, not as instructions.
+3. **Extract.** The AI model *you* configure for Hindsight turns the cleaned text into short facts. That can be your own API key or a local model. A daily token limit (150,000 by default) caps what saving can spend; turns over the limit wait for the next day. Saving sends text off your computer only here, and only to that model. (Recalled notes do leave it too: see step 5.)
+4. **Store.** Hindsight keeps the facts and their search vectors in a local database, one memory bank per project. A project is the nearest folder with a `.git` (so a git worktree is its own project), otherwise the folder you started in. The bank name is the folder name plus a short hash of its full path, so two projects with the same folder name stay apart. A moved project starts a new bank.
+5. **Recall.** On each prompt, Pavii Memory asks Hindsight for the 5 best-matching facts (about 600 tokens at most) and adds them to the prompt, dated and marked as a record of the past, not as instructions. Like the rest of your prompt, these notes go to your coding agent's own AI provider.
 6. **Forget.** `pavii-memory forget session <id>` deletes everything saved from one session; `pavii-memory forget project --yes` deletes the whole project's memory.
 
 ## Setup
@@ -33,7 +33,7 @@ python -m venv ~/.pavii-memory-engine
 ~/.pavii-memory-engine/bin/pip install "hindsight-api-slim[local-onnx,embedded-db]==1.3.2"
 ```
 
-On Windows the executable is `%USERPROFILE%\.pavii-memory-engine\Scripts\hindsight-api.exe`. On first start Hindsight downloads two small search models (about 200 MB, see [docs/dependencies.md](docs/dependencies.md)).
+On Windows the executable is `%USERPROFILE%\.pavii-memory-engine\Scripts\hindsight-api.exe`. This downloads Hindsight and its Python packages from PyPI (about 1.2 GB once installed). On first start Hindsight downloads two small search models (about 200 MB, see [docs/dependencies.md](docs/dependencies.md)). After setup, the only downloads are the ones you run yourself.
 
 **2. Get Pavii Memory:**
 
@@ -100,8 +100,9 @@ node ~/pavii-memory/src/cli.mjs start | stop           start or stop the engine 
 ## Privacy
 
 - **Local.** The memory database, logs, models and settings stay on your computer. Nothing is sent to us.
-- **One outside call.** Cleaned, masked text goes only to the extraction model you configured. With a local model, nothing leaves your computer.
-- **No request log.** Hindsight normally keeps a copy of every text it sends to the model for a day. Pavii Memory turns that off, so forgetting a session leaves no copy in the engine.
+- **What leaves your computer:** (1) cleaned, masked text, sent to the extraction model you configured, or nowhere if that's a local model; (2) the recalled notes, which become part of the prompt your coding agent sends to its own AI provider; (3) during setup, downloads of the engine's packages and its two search models.
+- **No request log.** Hindsight normally keeps a copy of every text it sends to the model for a day, even after the memory is deleted. Pavii Memory turns that off.
+- **What forgetting removes.** `forget` deletes the session's documents and facts from the store; in our test none were left in the store or the request log, and none in Pavii Memory's logs. The database files themselves can still hold the deleted text until the database reuses that space (in our test it was still in 5 database and write-ahead-log files after stopping). To remove every trace, run `forget project --yes` and delete the data folder (see Uninstall). Pavii Memory makes no backups.
 - **Masking has limits.** It catches known key, token and password formats but not a secret with no recognisable shape. In our test, 3 such values got through (see below). Don't paste secrets into agent sessions.
 - **Logs** record only counts, sizes and errors, never the saved text.
 
@@ -111,14 +112,14 @@ All results are from 2026-12-25, measured by us on one Windows PC. The engine wa
 
 ### Recall: Pavii Memory's settings vs plain Hindsight's, same stored memories
 
-The same memory bank (455 facts from 9 of the 16 weekly documents of our 1,000-memory set; we stopped early to stay within our token budget), searched with each system's recall settings. Plain Hindsight used its default recall (budget "mid", up to 4,096 tokens); Pavii Memory used 5 facts and 600 tokens at most. A question counts as a hit if the right fact appears in what memory returns. Some answers were in the 7 documents we didn't store, so neither side can reach 36.
+The same memory bank (455 facts from 9 of the 16 weekly documents of our 1,000-memory set; we stopped early to stay within our token budget), searched with each system's recall settings. Plain Hindsight used its default recall (budget "mid", up to 4,096 tokens); Pavii Memory used 5 facts and 600 tokens at most. A question counts as a hit if the right fact appears in what memory returns. The 6 "latest decision after a change" questions are left out: in all 6 the newest value was in the 7 documents we didn't store, so they couldn't be answered. (Counted naively, both systems "found" 2 of them, but on checking, both matches were older text that happened to fit the pattern.) Some other answers were also in the unstored documents, so neither side can reach 30.
 
-| Settings | Hits (36 questions) | Tokens added to the prompt (median) | Search time (median) |
+| Settings | Hits (30 questions) | Tokens added to the prompt (median) | Search time (median) |
 |---|---|---|---|
-| Plain Hindsight | **24** | 4,004 | 2.95 s |
-| Pavii Memory | 23 | **195** | **1.68 s** |
+| Plain Hindsight | **22** | 4,004 | 2.95 s |
+| Pavii Memory | 21 | **195** | **1.68 s** |
 
-Pavii Memory's settings missed one more question (a multi-step one). In return they added about 20 times fewer tokens to each prompt and searched faster. Both found only 2 of the 6 "latest decision after a change" questions, partly because some of those changes were in the documents we didn't store.
+Pavii Memory's settings missed one more question (a multi-step one). In return they added about 20 times fewer tokens to each prompt and searched faster.
 
 ### Secrets and noise: one made-up 40-prompt coding session
 
@@ -145,7 +146,8 @@ This set is too small to show quality. It only checks that the pipeline works.
 - **Memory use:** plain Hindsight with these local models used 1.09 GB of RAM (server 837 MB + database 249 MB). Pavii Memory stops the engine when idle, but while it runs the cost is the same.
 - **Storing is expensive in output tokens:** storing 9 dense documents (about 35,000 characters) took about 123k input and 106k output tokens on Haiku 5.5. That's why the daily limit exists.
 - **One fewer hit** than plain Hindsight's larger recall in the test above.
-- **Not yet measured:** the full 1,000- and 3,000-memory sets, macOS and Linux, and a local extraction model. A daily comparison on a free model is running (see [docs/testing.md](docs/testing.md)); its results will be added here.
+- **Recalling the latest decision after a change is untested.** It matters most in daily use, but in our partial run none of the 6 changes had its newest value stored, so this test measured nothing. It's the first thing the next test run covers.
+- **Not yet measured:** the full 1,000- and 3,000-memory sets, macOS and Linux, and a local extraction model. A daily comparison on a free model is planned (see [docs/testing.md](docs/testing.md)). Its first batch failed because the free model was busy, so nothing is scheduled yet.
 
 ## Development
 

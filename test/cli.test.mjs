@@ -5,13 +5,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFile
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePids, killFakes, killQuietly, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
+import { DEAD_PID, alive, bankOf, expectedBank, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePids, killFakes, killQuietly, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
 
 let tmp, srv, projDir, procs, docs, deleted;
 const sessions = () => join(tmp.home, "sessions");
 const writeState = (id, s) => { mkdirSync(sessions(), { recursive: true }); writeFileSync(join(sessions(), `${id}.json`), JSON.stringify(s)); };
 const cli = (args, { env = {}, api } = {}) => run("cli.mjs", args, { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: api || srv.url, ...env } });
-const CWD_BANK = "pavii-memory::myproj";
+let CWD_BANK; // the bank of the cwd project folder, set per test
 const enc = encodeURIComponent;
 
 // documents per bank; GET .../documents?limit&offset pages them, DELETE removes one; DELETE bank drops the bank
@@ -41,6 +41,7 @@ beforeEach(async () => {
   tmp = tempDir();
   projDir = join(tmp.dir, "myproj");
   mkdirSync(projDir, { recursive: true });
+  CWD_BANK = bankOf(projDir);
   procs = []; docs = {}; deleted = [];
   srv = await mockServer(handler);
 });
@@ -252,6 +253,27 @@ describe("cli: forget project", () => {
     const r = await cli(["forget", "project", "--yes"]);
     assert.equal(r.code, 1);
     assert.deepEqual(readdirSync(sessions()).sort(), ["a.json", "b.json", "c.json", "corrupt.json"]);
+  });
+
+  test("same folder name in two places: two banks; --yes in one deletes only its bank and its session states", async () => {
+    const other = join(tmp.dir, "elsewhere", "myproj");
+    mkdirSync(other, { recursive: true });
+    const otherBank = bankOf(other);
+    assert.notEqual(otherBank, CWD_BANK);
+    assert.equal(otherBank.slice(0, -9), CWD_BANK.slice(0, -9), "same readable part, different hash");
+    docs[CWD_BANK] = ["conversation:a:1"]; docs[otherBank] = ["conversation:b:1"];
+    writeState("a", { bank: CWD_BANK, transcript: "t", saved: 0 });
+    writeState("b", { bank: otherBank, transcript: "t", saved: 0 });
+    const r = await cli(["forget", "project", "--yes"]); // cwd = projDir
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(deleted, [{ bank: CWD_BANK, all: true }]);
+    assert.deepEqual(docs[otherBank], ["conversation:b:1"]);
+    assert.deepEqual(readdirSync(sessions()), ["b.json"]);
+  });
+
+  test("the cwd bank has the documented shape and status prints it", async () => {
+    assert.equal(CWD_BANK, expectedBank(projDir));
+    assert.ok((await cli(["status"])).stdout.split(/\r?\n/).includes(`bank: ${CWD_BANK}`));
   });
 
   test("no sessions folder: --yes still works", async () => {

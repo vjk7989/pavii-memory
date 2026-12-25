@@ -1,9 +1,9 @@
 // hook.mjs: run as `node src/hook.mjs <phase>` with the event JSON on stdin, isolated home, mock server.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { assistant, freePort, mockServer, run, tempDir, user, waitFor, writeTranscript } from "./helpers.mjs";
+import { bankOf, assistant, freePort, mockServer, run, tempDir, user, waitFor, writeTranscript } from "./helpers.mjs";
 
 let tmp, srv, transcript, projDir;
 const sessions = () => join(tmp.home, "sessions");
@@ -90,7 +90,7 @@ describe("hook: sessionstart", () => {
       assert.equal(st.saved, fresh ? 0 : 3);
       assert.equal(st.pieces, 0);
       assert.equal(st.transcript, transcript);
-      assert.equal(st.bank, `pavii-memory::${basename(projDir)}`);
+      assert.equal(st.bank, bankOf(projDir));
     });
   }
 
@@ -110,6 +110,15 @@ describe("hook: sessionstart", () => {
     assert.equal(readState("mt").saved, 0);
   });
 
+  test("cwd in a subfolder of a git repo: the bank is the repo root's", async () => {
+    const repo = join(tmp.dir, "repo");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, "src", "deep"), { recursive: true });
+    quiet(await hook("sessionstart", ev({ source: "startup", cwd: join(repo, "src", "deep") })));
+    assert.equal(readState("sess1").bank, bankOf(repo));
+    assert.match(readState("sess1").bank, /^pavii-memory::repo-[0-9a-f]{8}$/);
+  });
+
   test("PAVII_MEMORY_BANK overrides the folder bank", async () => {
     await hook("sessionstart", ev({ source: "startup" }), { env: { PAVII_MEMORY_BANK: "team-bank" } });
     assert.equal(readState("sess1").bank, "team-bank");
@@ -117,7 +126,8 @@ describe("hook: sessionstart", () => {
 
   test("Windows cwd with backslashes names the bank after the last folder", { skip: process.platform !== "win32" && "Windows path" }, async () => {
     await hook("sessionstart", ev({ source: "startup", cwd: "C:\\Users\\me\\work\\WinProj" }));
-    assert.equal(readState("sess1").bank, "pavii-memory::WinProj");
+    assert.equal(readState("sess1").bank, bankOf("C:\\Users\\me\\work\\WinProj"));
+    assert.match(readState("sess1").bank, /^pavii-memory::winproj-[0-9a-f]{8}$/); // last folder, lower-cased on win32
   });
 });
 
@@ -166,7 +176,7 @@ describe("hook: prompt recall", () => {
     assert.equal(lines.at(-2), "</pavii-memory>");
     assert.equal(lines.at(-1), "");
     const q = recalls()[0];
-    assert.equal(q.url, `/v1/default/banks/${encodeURIComponent(`pavii-memory::${basename(projDir)}`)}/memories/recall`);
+    assert.equal(q.url, `/v1/default/banks/${encodeURIComponent(bankOf(projDir))}/memories/recall`);
     assert.equal(q.body.query, P);
     assert.equal(q.body.max_tokens, 600);
   });

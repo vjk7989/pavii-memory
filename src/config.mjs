@@ -1,6 +1,8 @@
 // All settings, read once from the environment.
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export const DISPLAY_NAME = "Pavii Memory";
 export const NAME = "pavii-memory";
@@ -13,8 +15,28 @@ function dataDir() {
   return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), NAME);
 }
 
-/** One memory bank per project folder, unless PAVII_MEMORY_BANK names one. */
-export const bankFor = (dir) => env.PAVII_MEMORY_BANK || `${NAME}::${basename(dir)}`;
+/** Full path with "/" and no trailing one; lower-case on win32, where paths ignore case. */
+function normalise(dir) {
+  const path = resolve(dir).replaceAll("\\", "/").replace(/\/$/, "");
+  return process.platform === "win32" ? path.toLowerCase() : path;
+}
+
+/** Nearest folder at or above `dir` holding `.git`, else `dir`. A worktree or submodule (`.git` file) is its own project. A `.git` at or above the home folder (dotfiles) is ignored for folders below it. */
+export function projectRoot(dir) {
+  const start = resolve(dir);
+  for (let d = start; ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) return `${normalise(homedir())}/`.startsWith(`${normalise(d)}/`) ? start : d;
+    if (d === dirname(d)) return start;
+  }
+}
+
+/** One memory bank per project path (a moved project gets a new one), unless PAVII_MEMORY_BANK names one. */
+export function bankFor(dir) {
+  if (env.PAVII_MEMORY_BANK) return env.PAVII_MEMORY_BANK;
+  const path = normalise(projectRoot(dir));
+  const readable = basename(path).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 40);
+  return `${NAME}::${readable}-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`;
+}
 
 export const config = Object.freeze({
   home: env.PAVII_MEMORY_HOME || dataDir(),

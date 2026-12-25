@@ -1,13 +1,13 @@
 // Shared test helpers (no tests here). Every test runs with its own PAVII_MEMORY_HOME under the scratch folder and a
 // PAVII_MEMORY_API that points at a mock server started by the test, never at the default 127.0.0.1:9077.
 import { tmpdir } from "node:os";
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const src = (f) => join(ROOT, "src", f);
@@ -226,3 +226,20 @@ export function writePostmaster(home, name, pid, content) {
   return data;
 }
 export const pgctlCalls = (dir) => { try { return readFileSync(join(dir, "pgctl-calls"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+
+// ---- banks -------------------------------------------------------------------------------------------------------
+/** The bank src/config.mjs gives `dir`, computed by the real bankFor in a child with the same env as a test child. */
+export function bankOf(dir, env = {}) {
+  const url = pathToFileURL(src("config.mjs")).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(url)}); process.stdout.write(m.bankFor(process.argv[1]));`, dir],
+    { env: childEnv({ PAVII_MEMORY_HOME: "unused", PAVII_MEMORY_API: "http://127.0.0.1:1", ...env }), encoding: "utf8", windowsHide: true });
+  if (r.status !== 0) throw new Error(`bankOf failed: ${r.stderr}`);
+  return r.stdout;
+}
+/** The documented bank shape for a project root, written independently of src: readable name + 8 hex of sha256. */
+export function expectedBank(root) {
+  let p = resolve(root).replaceAll("\\", "/").replace(/\/$/, "");
+  if (process.platform === "win32") p = p.toLowerCase();
+  const readable = p.slice(p.lastIndexOf("/") + 1).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 40);
+  return `pavii-memory::${readable}-${createHash("sha256").update(p).digest("hex").slice(0, 8)}`;
+}
