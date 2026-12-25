@@ -1,0 +1,139 @@
+// Start the local Hindsight memory server if its health check fails. Its data lives under the Medulla home.
+// The model provider and key come from the user's own HINDSIGHT_API_LLM_* variables, passed through untouched.
+// Safe to call from several sessions at once: a lock folder stops two starts.
+// A server started here gets a watcher process that stops it after `idleStopMin` without a hook event.
+// Usage: node src/start.mjs [watch <pid>]        (also imported by hook.mjs and cli.mjs)
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, freemem, setPriority, uptime } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { config } from "./config.mjs";
+
+const MIN_FREE = 1.5 * 1024 ** 3; // do not start below ~1.5 GB free memory
+const LOGS = join(config.home, "logs");
+const TMP = join(config.home, "tmp");
+const LOCK = join(config.home, "start.lock");
+const PID = join(config.home, "server.pid");
+export const ACTIVITY = join(config.home, "activity");
+const LOCK_TTL_MS = 180_000; // a start takes about a minute; an older lock is stale
+
+// The measured model setup, small enough for a PC: without it Hindsight loads a 2+ GB reranker. The user's env wins.
+const DEFAULTS = {
+  HINDSIGHT_API_EMBEDDINGS_PROVIDER: "onnx",
+  HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID: "Xenova/bge-base-en-v1.5",
+  HINDSIGHT_API_EMBEDDINGS_ONNX_POOLING: "cls",
+  HINDSIGHT_API_EMBEDDINGS_ONNX_QUERY_PREFIX: "Represent this sentence for searching relevant passages: ",
+  HINDSIGHT_API_EMBEDDINGS_ONNX_PASSAGE_PREFIX: "",
+  HINDSIGHT_API_RERANKER_PROVIDER: "onnx",
+  HINDSIGHT_API_RERANKER_ONNX_MODEL_ID: "Xenova/ms-marco-MiniLM-L-6-v2",
+  HF_HOME: join(config.home, "models"),
+};
+
+const log = (msg) => {
+  try { mkdirSync(LOGS, { recursive: true }); appendFileSync(join(LOGS, "start.log"), `${new Date().toISOString()} ${msg}\n`); } catch {}
+};
+
+export async function serverUp() {
+  try {
+    const r = await fetch(`${config.api}/health`, { signal: AbortSignal.timeout(800) });
+    return r.ok;
+  } catch { return false; }
+}
+
+function takeLock() {
+  try { mkdirSync(LOCK); return true; } catch {}
+  try {
+    if (Date.now() - statSync(LOCK).mtimeMs > LOCK_TTL_MS) { rmSync(LOCK, { recursive: true, force: true }); mkdirSync(LOCK); return true; }
+  } catch {}
+  return false;
+}
+
+const mtime = (path) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
+
+/** Pid of the server started here, or 0. A file from before the last boot is ignored: the number may be reused. */
+function serverPid() {
+  if (mtime(PID) < Date.now() - uptime() * 1000) return 0;
+  try { const pid = Number(readFileSync(PID, "utf8")); return Number.isInteger(pid) && pid > 0 ? pid : 0; } catch { return 0; }
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// The server has children (its database), so the whole tree goes. Elsewhere than Windows it leads its own group.
+function killTree(pid) {
+  if (process.platform === "win32") return spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }).status === 0;
+  for (const target of [-pid, pid]) {
+    try { process.kill(target); return true; } catch {}
+  }
+  return false;
+}
+
+/** Kill the process tree of the pid in server.pid, and no other. Returns the pid, or 0 if nothing was stopped. */
+export function stopServer() {
+  const pid = serverPid();
+  let stopped = 0;
+  if (pid && killTree(pid)) {
+    stopped = pid;
+    rmSync(LOCK, { recursive: true, force: true }); // unlocked, so it can start again at once
+  }
+  rmSync(PID, { force: true });
+  return stopped;
+}
+
+async function watch(pid) {
+  for (;;) {
+    await sleep(60_000);
+    if (serverPid() !== pid) return; // stopped or replaced: not ours any more
+    if (!alive(pid)) { rmSync(PID, { force: true }); return; }
+    // server.pid's own time counts too, so a server started by hand is not stopped for old activity
+    if (config.idleStopMin > 0 && Date.now() - Math.max(mtime(ACTIVITY), mtime(PID)) > config.idleStopMin * 60_000) {
+      if (stopServer()) log(`stopped idle server pid ${pid}`);
+      return;
+    }
+  }
+}
+
+export async function ensureServer() {
+  if (await serverUp()) return "running";
+  const pid = serverPid();
+  if (pid && alive(pid)) return "starting"; // busy or still loading: never a second server
+  if (!config.serverCmd) { log("not started: MEDULLA_SERVER_CMD is not set"); return "no-command"; }
+  if (freemem() < MIN_FREE) { log(`not started: only ${(freemem() / 1024 ** 3).toFixed(2)} GB free (need 1.5)`); return "low-memory"; }
+  mkdirSync(LOGS, { recursive: true });
+  mkdirSync(TMP, { recursive: true });
+  if (!takeLock()) return "starting"; // another session is starting it
+  const url = new URL(config.api);
+  const env = {
+    ...DEFAULTS,
+    ...process.env,
+    HINDSIGHT_API_PORT: url.port || (url.protocol === "https:" ? "443" : "80"),
+    HINDSIGHT_API_HOST: url.hostname.replace(/^\[|\]$/g, ""),
+    HINDSIGHT_API_ENABLE_OBSERVATIONS: "false", HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION: "false",
+    // model requests are not stored: a copy would outlive "forget"
+    HINDSIGHT_API_LLM_TRACE_ENABLED: "false", HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true",
+    PG0_HOME: join(config.home, "pg0"), TEMP: TMP, TMP,
+  };
+  const out = openSync(join(LOGS, "server.log"), "a");
+  let child;
+  try {
+    child = spawn(config.serverCmd, [], { cwd: TMP, env, detached: true, windowsHide: true, stdio: ["ignore", out, out] });
+    await once(child, "spawn"); // a wrong path fails here instead of crashing the caller
+  } catch (e) {
+    log(`not started: ${e.message}`);
+    rmSync(LOCK, { recursive: true, force: true }); // a corrected command can start at once
+    return "error";
+  }
+  try { setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+  child.unref();
+  writeFileSync(PID, String(child.pid));
+  spawn(process.execPath, [fileURLToPath(import.meta.url), "watch", String(child.pid)], { cwd: config.home, detached: true, windowsHide: true, stdio: "ignore" }).unref();
+  log(`started server pid ${child.pid}`);
+  return "started";
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === "watch") watch(Number(process.argv[3]));
+  else ensureServer().then((s) => console.log(`memory server: ${s}`));
+}
