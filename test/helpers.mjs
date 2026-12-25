@@ -3,7 +3,7 @@
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -22,7 +22,7 @@ export function tempDir() {
     home: join(dir, "home"),
     // async with retries: on Windows a process that was just killed can hold its log file for a moment
     cleanup: async () => {
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 150; i++) {
         try { rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(100); }
       }
     },
@@ -100,7 +100,7 @@ export function run(script, args, { env, input, cwd, timeout = 30_000 } = {}) {
   });
 }
 
-export async function waitFor(fn, timeout = 10_000, step = 50) {
+export async function waitFor(fn, timeout = 30_000, step = 50) {
   const end = Date.now() + timeout;
   for (;;) {
     const v = await fn();
@@ -142,9 +142,12 @@ export const utcDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_
 // MEDULLA_SERVER_CMD is an executable started with no arguments. The fake is node itself (no arguments) with this
 // file preloaded through NODE_OPTIONS: in that process it serves /health on HINDSIGHT_API_PORT and dumps its env.
 // In the idle watcher (`start.mjs watch <pid>`) it records the pid and, with FAKE_FAST_SLEEP, shortens the 60 s sleep.
-// With FAKE_LOWMEM it reports 0 free memory to start.mjs. Nothing in src/ is changed.
+// Free memory is fixed so the start path does not depend on the machine: 64 GB, or 0 with FAKE_LOWMEM.
+// Nothing in src/ is changed.
 const PRELOAD = String.raw`
 const fs = require("fs"), path = require("path");
+// a copy of node named pg_ctl(.exe): act as the fake pg_ctl and never run a script
+if (/^pg_ctl(\.exe)?$/i.test(path.basename(process.execPath)) && process.env.FAKE_PGCTL_JS) require(process.env.FAKE_PGCTL_JS);
 const dir = process.env.FAKE_DIR;
 const args = process.argv.slice(1);
 const note = (f, v) => fs.appendFileSync(path.join(dir, f), v + "\n");
@@ -160,8 +163,9 @@ if (dir && args.length === 0) {
     tp.setTimeout = (t, ...r) => orig(t === 60000 ? ms : t, ...r);
     require("module").syncBuiltinESMExports();
   }
-} else if (dir && process.env.FAKE_LOWMEM && /start\.mjs$/.test(args[0] || "")) {
-  require("os").freemem = () => 0;
+}
+if (dir) {
+  require("os").freemem = process.env.FAKE_LOWMEM ? () => 0 : () => 64 * 1024 ** 3;
   require("module").syncBuiltinESMExports();
 }
 `;
@@ -169,8 +173,56 @@ if (dir && args.length === 0) {
 export function fakeServerEnv(dir, extra = {}) {
   const p = join(dir, "fake-preload.cjs");
   writeFileSync(p, PRELOAD);
-  return { MEDULLA_SERVER_CMD: process.execPath, NODE_OPTIONS: `--require "${p.replace(/\\/g, "/")}"`, FAKE_DIR: dir, ...extra };
+  writeFileSync(join(dir, "fake-pgctl.cjs"), PGCTL);
+  return { MEDULLA_SERVER_CMD: process.execPath, NODE_OPTIONS: `--require "${p.replace(/\\/g, "/")}"`, FAKE_DIR: dir,
+    FAKE_PGCTL_JS: join(dir, "fake-pgctl.cjs"), ...extra };
 }
 export const pidsIn = (dir, file) => { try { return readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean).map(Number); } catch { return []; } };
-/** Kill every fake server / watcher the preload recorded in `dir`. */
-export function killFakes(dir) { for (const f of ["server-pid", "watcher-pid", "child-pid", "parent-pid"]) for (const pid of pidsIn(dir, f)) killQuietly(pid); }
+/** Pids the test must stop: those the preload recorded in `dir`, plus <home>/server.pid (written by start.mjs before
+ *  it reports "started", so a server still booting when the test ends is not missed). Positive integers only. */
+export function fakePids(dir, home) {
+  const pids = ["server-pid", "watcher-pid", "child-pid", "parent-pid"].flatMap((f) => pidsIn(dir, f));
+  if (home) pids.push(...pidsIn(home, "server.pid"));
+  return pids.filter((p) => Number.isInteger(p) && p > 0 && p !== DEAD_PID);
+}
+export function killFakes(dir, home) { for (const pid of fakePids(dir, home)) killQuietly(pid); }
+
+// ---- fake pg0 Postgres -------------------------------------------------------------------------------------------
+// stopDatabase() runs <home>/pg0/installation/<v>/bin/pg_ctl(.exe) with no shell. The fake records its arguments in
+// <FAKE_DIR>/pgctl-calls (one JSON array per line), then exits 1 with FAKE_PGCTL_FAIL, else kills the pid in
+// <-D>/postmaster.pid (as "pg_ctl stop" would) and exits 0. On Windows it is a copy of node.exe named pg_ctl.exe
+// that the NODE_OPTIONS preload turns into this script; elsewhere a shell script that runs it with node.
+const PGCTL = String.raw`
+const fs = require("fs"), path = require("path");
+const asExe = /^pg_ctl(\.exe)?$/i.test(path.basename(process.execPath));
+const args = asExe ? [path.basename(process.argv[1] || ""), ...process.argv.slice(2)] : process.argv.slice(2);
+fs.appendFileSync(path.join(process.env.FAKE_DIR, "pgctl-calls"), JSON.stringify(args) + "\n");
+if (process.env.FAKE_PGCTL_FAIL) process.exit(1);
+const data = args[args.indexOf("-D") + 1];
+try { process.kill(Number(fs.readFileSync(path.join(data, "postmaster.pid"), "utf8").split("\n")[0])); } catch {}
+process.exit(0);
+`;
+export const PGCTL_EXE = process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl";
+
+/** One fake pg_ctl binary per test file (Windows: an 85 MB node.exe copy), hard-linked into each home. */
+export function fakePgctlSource(holderDir) {
+  const p = join(holderDir, PGCTL_EXE);
+  if (process.platform === "win32") copyFileSync(process.execPath, p);
+  else { writeFileSync(p, `#!/bin/sh\nexec "${process.execPath}" "$FAKE_PGCTL_JS" "$@"\n`); chmodSync(p, 0o755); }
+  return p;
+}
+/** Put pg_ctl into <home>/pg0/installation/<version>/bin. */
+export function installPgctl(home, source, version = "16.4") {
+  const bin = join(home, "pg0", "installation", version, "bin");
+  mkdirSync(bin, { recursive: true });
+  linkSync(source, join(bin, PGCTL_EXE));
+  return bin;
+}
+/** Write <home>/pg0/instances/<name>/data/postmaster.pid for `pid`; returns the data folder. */
+export function writePostmaster(home, name, pid, content) {
+  const data = join(home, "pg0", "instances", name, "data");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "postmaster.pid"), content ?? `${pid}\n${data}\n1798190000\n5432\n\nlocalhost\n`);
+  return data;
+}
+export const pgctlCalls = (dir) => { try { return readFileSync(join(dir, "pgctl-calls"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };

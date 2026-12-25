@@ -4,8 +4,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, freePort, killQuietly, mockServer, run, sleeper, tempDir, utcDay, waitFor } from "./helpers.mjs";
+import { after, afterEach, before, beforeEach, describe, test } from "node:test";
+import { DEAD_PID, alive, fakePgctlSource, fakeServerEnv, freePort, installPgctl, fakePids, killFakes, killQuietly, mockServer, pgctlCalls, pidsIn, run, sleeper, tempDir, utcDay, waitFor, writePostmaster } from "./helpers.mjs";
 
 let tmp, srv, projDir, procs, docs, deleted;
 const sessions = () => join(tmp.home, "sessions");
@@ -296,8 +296,8 @@ describe("cli: stop", () => {
     const r = await cli(["stop"]);
     assert.equal(r.code, 0);
     assert.equal(r.stdout.trim(), `stopped server pid ${parent.pid}`);
-    assert.ok(await waitFor(() => !alive(parent.pid), 5000), "parent killed");
-    assert.ok(await waitFor(() => !alive(childPid), 5000), "child killed");
+    assert.ok(await waitFor(() => !alive(parent.pid), 30_000), "parent killed");
+    assert.ok(await waitFor(() => !alive(childPid), 30_000), "child killed");
     assert.ok(alive(bystander.pid), "unrelated process untouched");
     assert.ok(!existsSync(pidFile()));
     assert.ok(!existsSync(join(tmp.home, "start.lock")), "lock released so it can start again");
@@ -337,4 +337,195 @@ describe("cli: stop", () => {
       assert.ok(alive(bystander.pid));
     });
   }
+});
+
+describe("stop: the pg0 database (stopDatabase)", () => {
+  let holder, pgctl;
+  before(() => { holder = tempDir(); pgctl = fakePgctlSource(holder.dir); });
+  after(() => holder.cleanup());
+
+  const startLog = () => { try { return readFileSync(join(tmp.home, "logs", "start.log"), "utf8"); } catch { return ""; } };
+  const env = (extra = {}) => fakeServerEnv(tmp.dir, extra);
+  const stop = (extra) => cli(["stop"], { env: env(extra) });
+  const pidFile = () => join(tmp.home, "server.pid");
+  const preBoot = (p) => { const t = (Date.now() - uptime() * 1000 - 3_600_000) / 1000; utimesSync(p, t, t); };
+  /** A detached sleeper standing in for an orphaned postgres. */
+  const proc = () => { const p = sleeper({ detached: true }); procs.push(p); return p; };
+  /** A live "server" and its fresh server.pid. */
+  function server() { const s = proc(); mkdirSync(tmp.home, { recursive: true }); writeFileSync(pidFile(), String(s.pid)); return s; }
+
+  test("pg_ctl stop is called with the instance's -D and the fast/wait options; the database stops", async () => {
+    const s = server(), pm = proc();
+    installPgctl(tmp.home, pgctl);
+    const data = writePostmaster(tmp.home, "inst1", pm.pid);
+    const r = await stop();
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.trim(), `stopped server pid ${s.pid}`);
+    assert.deepEqual(pgctlCalls(tmp.dir), [["stop", "-D", data, "-m", "fast", "-w", "-t", "20"]]);
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000), "postmaster stopped");
+    assert.match(startLog(), /stopped database inst1/);
+    assert.doesNotMatch(startLog(), /could not stop/);
+  });
+
+  test("an instance folder with a space reaches pg_ctl as one -D argument", async () => {
+    server(); const pm = proc();
+    installPgctl(tmp.home, pgctl);
+    const data = writePostmaster(tmp.home, "inst one", pm.pid);
+    await stop();
+    assert.equal(pgctlCalls(tmp.dir)[0][2], data);
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
+  });
+
+  test("every running instance is stopped", async () => {
+    server(); const a = proc(), b = proc();
+    installPgctl(tmp.home, pgctl);
+    const da = writePostmaster(tmp.home, "a", a.pid), db = writePostmaster(tmp.home, "b", b.pid);
+    await stop();
+    assert.deepEqual(pgctlCalls(tmp.dir).map((c) => c[2]).sort(), [da, db].sort());
+    assert.ok(await waitFor(() => !alive(a.pid) && !alive(b.pid), 30_000));
+  });
+
+  test("an installation without pg_ctl is skipped for the next one", async () => {
+    server(); const pm = proc();
+    mkdirSync(join(tmp.home, "pg0", "installation", "15.0", "bin"), { recursive: true }); // no pg_ctl here
+    installPgctl(tmp.home, pgctl, "16.4");
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    await stop();
+    assert.equal(pgctlCalls(tmp.dir).length, 1);
+    assert.match(startLog(), /stopped database inst1/);
+  });
+
+  test("pg_ctl missing: the postmaster's process tree is killed instead", async () => {
+    server(); const pm = proc();
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    const r = await stop();
+    assert.equal(r.code, 0);
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000), "fallback killed the postmaster");
+    assert.match(startLog(), new RegExp(`pg_ctl could not stop database inst1; kill of pid ${pm.pid} done`));
+  });
+
+  test("pg_ctl missing, CRLF postmaster.pid (Windows line ends): the fallback still finds the pid", async () => {
+    server(); const pm = proc();
+    writePostmaster(tmp.home, "inst1", pm.pid, `${pm.pid}\r\nC:\\pg\\data\r\n`);
+    await stop();
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
+  });
+
+  test("pg_ctl fails (exit 1): the postmaster is killed instead", async () => {
+    server(); const pm = proc();
+    installPgctl(tmp.home, pgctl);
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    await stop({ FAKE_PGCTL_FAIL: "1" });
+    assert.equal(pgctlCalls(tmp.dir).length, 1);
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
+    assert.match(startLog(), /kill of pid \d+ done/);
+  });
+
+  test("dead postmaster pid: nothing killed, nothing logged", async () => {
+    server(); const bystander = proc();
+    writePostmaster(tmp.home, "inst1", DEAD_PID);
+    const r = await stop();
+    assert.equal(r.code, 0);
+    assert.doesNotMatch(startLog(), /kill of pid/);
+    assert.ok(alive(bystander.pid));
+  });
+
+  for (const junk of ["", "abc\n", "0\n", "-1\n", "1.5\n"]) {
+    test(`postmaster.pid first line ${JSON.stringify(junk.split("\n")[0])}: nothing killed`, async () => {
+      server(); const bystander = proc();
+      writePostmaster(tmp.home, "inst1", 0, junk);
+      await stop();
+      assert.doesNotMatch(startLog(), /kill of pid/);
+      assert.ok(alive(bystander.pid));
+    });
+  }
+
+  test("postmaster.pid from before the last boot: skipped, pg_ctl not called, process alive", async () => {
+    server(); const pm = proc();
+    installPgctl(tmp.home, pgctl);
+    const data = writePostmaster(tmp.home, "inst1", pm.pid);
+    preBoot(join(data, "postmaster.pid"));
+    await stop();
+    assert.deepEqual(pgctlCalls(tmp.dir), []);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(pm.pid));
+  });
+
+  test("no postmaster.pid (database not running): pg_ctl not called", async () => {
+    server();
+    installPgctl(tmp.home, pgctl);
+    mkdirSync(join(tmp.home, "pg0", "instances", "inst1", "data"), { recursive: true });
+    await stop();
+    assert.deepEqual(pgctlCalls(tmp.dir), []);
+  });
+
+  test("no server.pid: the database is untouched", async () => {
+    const pm = proc();
+    installPgctl(tmp.home, pgctl);
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    const r = await stop();
+    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.deepEqual(pgctlCalls(tmp.dir), []);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(alive(pm.pid));
+  });
+
+  test("server.pid from before the last boot: the database is untouched", async () => {
+    server(); const pm = proc();
+    preBoot(pidFile());
+    installPgctl(tmp.home, pgctl);
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    await stop();
+    assert.deepEqual(pgctlCalls(tmp.dir), []);
+    assert.ok(alive(pm.pid));
+  });
+
+  test("server already dead (fresh server.pid): the database is still stopped", async () => {
+    mkdirSync(tmp.home, { recursive: true });
+    writeFileSync(pidFile(), String(DEAD_PID));
+    const pm = proc();
+    installPgctl(tmp.home, pgctl);
+    writePostmaster(tmp.home, "inst1", pm.pid);
+    const r = await stop();
+    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(pgctlCalls(tmp.dir).length, 1);
+    assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
+    assert.ok(!existsSync(pidFile()));
+  });
+
+  describe("idle watcher", () => {
+    const startWatched = (extra) => run("start.mjs", [], { cwd: projDir, env: { MEDULLA_HOME: tmp.home, MEDULLA_API: `http://127.0.0.1:${extra.port}`, ...env({ FAKE_FAST_SLEEP: "150", ...extra.env }) } });
+    afterEach(async () => {
+      const pids = fakePids(tmp.dir, tmp.home);
+      killFakes(tmp.dir, tmp.home);
+      await waitFor(() => pids.every((p) => !alive(p)), 30_000);
+    });
+
+    test("an idle stop also stops the database", async () => {
+      const pm = proc();
+      installPgctl(tmp.home, pgctl);
+      const data = writePostmaster(tmp.home, "inst1", pm.pid);
+      const r = await startWatched({ port: await freePort(), env: { MEDULLA_IDLE_STOP_MIN: "0.01" } });
+      assert.equal(r.stdout.trim(), "memory server: started");
+      assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
+      const pid = pidsIn(tmp.dir, "server-pid")[0];
+      assert.ok(await waitFor(() => !alive(pid), 30_000), `server stopped; ${startLog()}`);
+      assert.ok(await waitFor(() => !alive(pm.pid), 30_000), `database stopped; ${startLog()}`);
+      assert.deepEqual(pgctlCalls(tmp.dir), [["stop", "-D", data, "-m", "fast", "-w", "-t", "20"]]);
+      // the watcher logs after pg_ctl returns, so the line can come a moment after both processes are gone
+      assert.ok(await waitFor(() => /stopped idle server pid/.test(startLog())), `idle stop logged; ${startLog()}`);
+    });
+
+    test("a server that died by itself: the watcher stops its database", async () => {
+      const pm = proc();
+      installPgctl(tmp.home, pgctl);
+      writePostmaster(tmp.home, "inst1", pm.pid);
+      await startWatched({ port: await freePort(), env: { MEDULLA_IDLE_STOP_MIN: "0" } });
+      assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
+      killQuietly(pidsIn(tmp.dir, "server-pid")[0]);
+      assert.ok(await waitFor(() => !alive(pm.pid), 30_000), `database stopped; ${startLog()}`);
+      assert.equal(pgctlCalls(tmp.dir).length, 1);
+      assert.ok(await waitFor(() => !existsSync(pidFile()), 30_000));
+    });
+  });
 });

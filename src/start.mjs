@@ -5,7 +5,7 @@
 // Usage: node src/start.mjs [watch <pid>]        (also imported by hook.mjs and cli.mjs)
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, freemem, setPriority, uptime } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -52,10 +52,12 @@ function takeLock() {
 }
 
 const mtime = (path) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
+const thisBoot = (path) => mtime(path) >= Date.now() - uptime() * 1000; // an older pid file's number may be reused
+const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 
 /** Pid of the server started here, or 0. A file from before the last boot is ignored: the number may be reused. */
 function serverPid() {
-  if (mtime(PID) < Date.now() - uptime() * 1000) return 0;
+  if (!thisBoot(PID)) return 0;
   try { const pid = Number(readFileSync(PID, "utf8")); return Number.isInteger(pid) && pid > 0 ? pid : 0; } catch { return 0; }
 }
 
@@ -70,13 +72,31 @@ function killTree(pid) {
   return false;
 }
 
-/** Kill the process tree of the pid in server.pid, and no other. Returns the pid, or 0 if nothing was stopped. */
+// The server's Postgres outlives it: its starter has already exited, so no tree kill reaches it.
+function stopDatabase() {
+  const pg0 = join(config.home, "pg0");
+  const exe = process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl";
+  for (const name of list(join(pg0, "instances"))) {
+    const data = join(pg0, "instances", name, "data");
+    const file = join(data, "postmaster.pid");
+    if (!thisBoot(file)) continue; // not running, or left from before the last boot
+    const stopped = list(join(pg0, "installation")).some((v) =>
+      spawnSync(join(pg0, "installation", v, "bin", exe), ["stop", "-D", data, "-m", "fast", "-w", "-t", "20"], { windowsHide: true, stdio: "ignore", timeout: 30_000 }).status === 0);
+    if (stopped) { log(`stopped database ${name}`); continue; }
+    let pid = 0;
+    try { pid = Number(readFileSync(file, "utf8").split("\n")[0]); } catch {}
+    if (Number.isInteger(pid) && pid > 0 && alive(pid)) log(`pg_ctl could not stop database ${name}; kill of pid ${pid} ${killTree(pid) ? "done" : "failed"}`);
+  }
+}
+
+/** Kill the process tree of the pid in server.pid, then its database. Returns the pid, or 0 if the server was not stopped. */
 export function stopServer() {
   const pid = serverPid();
   let stopped = 0;
-  if (pid && killTree(pid)) {
-    stopped = pid;
-    rmSync(LOCK, { recursive: true, force: true }); // unlocked, so it can start again at once
+  if (pid) {
+    if (killTree(pid)) stopped = pid;
+    stopDatabase(); // also when the server had already died
+    if (stopped) rmSync(LOCK, { recursive: true, force: true }); // unlocked, so it can start again at once
   }
   rmSync(PID, { force: true });
   return stopped;
@@ -86,7 +106,7 @@ async function watch(pid) {
   for (;;) {
     await sleep(60_000);
     if (serverPid() !== pid) return; // stopped or replaced: not ours any more
-    if (!alive(pid)) { rmSync(PID, { force: true }); return; }
+    if (!alive(pid)) { stopDatabase(); rmSync(PID, { force: true }); return; }
     // server.pid's own time counts too, so a server started by hand is not stopped for old activity
     if (config.idleStopMin > 0 && Date.now() - Math.max(mtime(ACTIVITY), mtime(PID)) > config.idleStopMin * 60_000) {
       if (stopServer()) log(`stopped idle server pid ${pid}`);

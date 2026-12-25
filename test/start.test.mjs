@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { DEAD_PID, alive, fakeServerEnv, freePort, killFakes, killQuietly, mockServer, pidsIn, run, sleeper, tempDir, waitFor } from "./helpers.mjs";
+import { DEAD_PID, alive, fakeServerEnv, freePort, fakePids, killFakes, killQuietly, mockServer, pidsIn, run, sleeper, tempDir, waitFor } from "./helpers.mjs";
 
 let tmp, api, procs;
 const pidFile = () => join(tmp.home, "server.pid");
@@ -14,9 +14,10 @@ const startFake = (extra = {}) => start(fakeServerEnv(tmp.dir, extra));
 
 beforeEach(async () => { tmp = tempDir(); api = `http://127.0.0.1:${await freePort()}`; procs = []; });
 afterEach(async () => {
-  killFakes(tmp.dir);
+  const pids = fakePids(tmp.dir, tmp.home);
+  killFakes(tmp.dir, tmp.home);
   for (const p of procs) killQuietly(p.pid);
-  await waitFor(() => [...pidsIn(tmp.dir, "server-pid"), ...pidsIn(tmp.dir, "watcher-pid")].every((p) => !alive(p)), 5000);
+  await waitFor(() => pids.every((p) => !alive(p)), 30_000);
   await tmp.cleanup();
 });
 
@@ -56,7 +57,7 @@ describe("ensureServer", () => {
   test("fake server cmd: started, server.pid written, env carries the privacy settings, then running", async () => {
     const r = await startFake();
     assert.equal(r.stdout.trim(), "memory server: started");
-    assert.ok(await waitFor(() => spawned(), 10_000), "fake server ran");
+    assert.ok(await waitFor(() => spawned(), 30_000), "fake server ran");
     const env = JSON.parse(readFileSync(join(tmp.dir, "server-env.json"), "utf8"));
     assert.equal(readFileSync(pidFile(), "utf8"), String(pidsIn(tmp.dir, "server-pid")[0]));
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
@@ -71,13 +72,13 @@ describe("ensureServer", () => {
     assert.match(startLog(), /started server pid \d+/);
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1), "idle watcher started");
     // it answers health now: a second call does not start another
-    assert.ok(await waitFor(async () => (await start()).stdout.trim() === "memory server: running", 10_000));
+    assert.ok(await waitFor(async () => (await start()).stdout.trim() === "memory server: running", 30_000));
     assert.equal(pidsIn(tmp.dir, "server-pid").length, 1);
   });
 
   test("user's own HINDSIGHT_API_LLM_TRACE_ENABLED=true is overridden to false", async () => {
     await startFake({ HINDSIGHT_API_LLM_TRACE_ENABLED: "true", HINDSIGHT_API_ENABLE_OBSERVATIONS: "true", HINDSIGHT_API_LLM_PROVIDER: "mine" });
-    assert.ok(await waitFor(() => spawned(), 10_000));
+    assert.ok(await waitFor(() => spawned(), 30_000));
     const env = JSON.parse(readFileSync(join(tmp.dir, "server-env.json"), "utf8"));
     assert.equal(env.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
     assert.equal(env.HINDSIGHT_API_ENABLE_OBSERVATIONS, "false");
@@ -128,10 +129,10 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const why = () => `start.log:\n${startLog()}\nwatchers: ${pidsIn(tmp.dir, "watcher-pid")}`;
-    assert.ok(await waitFor(() => !alive(pid), 15_000), `server stopped; ${why()}`);
-    assert.ok(await waitFor(() => !existsSync(pidFile()), 5000), `server.pid removed; ${why()}`);
-    assert.match(startLog(), new RegExp(`stopped idle server pid ${pid}`));
-    assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 5000), "watcher exits");
+    assert.ok(await waitFor(() => !alive(pid), 30_000), `server stopped; ${why()}`);
+    assert.ok(await waitFor(() => !existsSync(pidFile()), 30_000), `server.pid removed; ${why()}`);
+    assert.ok(await waitFor(() => new RegExp(`stopped idle server pid ${pid}`).test(startLog())), `idle stop logged; ${why()}`);
+    assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 30_000), "watcher exits");
   });
 
   test("MEDULLA_IDLE_STOP_MIN=0 never stops it", async () => {
@@ -143,14 +144,14 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
   });
 
   test("activity keeps it running; it stops once activity ends", async () => {
-    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0.03" }); // 1.8 s
+    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0.1" }); // 6 s: wide enough that a stalled writer under load is not "inactive"
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const act = join(tmp.home, "activity");
-    const until = Date.now() + 4000;
+    const until = Date.now() + 9000;
     while (Date.now() < until) { writeFileSync(act, String(Date.now())); await new Promise((r) => setTimeout(r, 200)); }
     assert.ok(alive(pid), "still running while active");
-    assert.ok(await waitFor(() => !alive(pid), 15_000), "stopped after activity ended");
+    assert.ok(await waitFor(() => !alive(pid), 30_000), "stopped after activity ended");
   });
 
   test("a replaced server.pid makes the watcher leave the server alone", async () => {
@@ -159,7 +160,7 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const other = sleeper(); procs.push(other);
     writeFileSync(pidFile(), String(other.pid));
-    assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 10_000), "watcher exits");
+    assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 30_000), "watcher exits");
     assert.ok(alive(pid) && alive(other.pid));
   });
 
@@ -167,6 +168,6 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
     await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0" });
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
     killQuietly(pidsIn(tmp.dir, "server-pid")[0]);
-    assert.ok(await waitFor(() => !existsSync(pidFile()), 10_000));
+    assert.ok(await waitFor(() => !existsSync(pidFile()), 30_000));
   });
 });

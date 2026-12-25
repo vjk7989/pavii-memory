@@ -147,6 +147,10 @@ This set is too small to show quality. It only checks that the pipeline works.
 - **One fewer hit** than plain Hindsight's larger recall in the test above.
 - **Not yet measured:** the full 1,000- and 3,000-memory sets, macOS and Linux, and a local extraction model. A daily comparison on a free model is running and will be added here.
 
+## Development
+
+`npm test` runs the test suite with Node's built-in test runner; there are no dependencies to install. The tests use stand-in servers only and never contact a real memory server. Set `MEDULLA_TEST_SCRATCH` to choose where their temporary files go (default: your system's temp folder).
+
 ## Credits and licence
 
 Medulla is licensed under the [Apache License 2.0](LICENSE). It uses Hindsight (MIT, © 2025 Vectorize AI, Inc.) as its engine; see [NOTICE](NOTICE) and [docs/dependencies.md](docs/dependencies.md).
