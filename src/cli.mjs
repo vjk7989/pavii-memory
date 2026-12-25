@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// User commands; see USAGE.
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { config, DISPLAY_NAME, NAME } from "./config.mjs";
+import { loadState, spentToday } from "./saver.mjs";
+import { ensureServer, serverUp, stopServer } from "./start.mjs";
+
+const USAGE = `usage: ${NAME} <command>   (${DISPLAY_NAME})
+  status                               server, bank, stats, tokens today, paused
+  pause | resume                       turn memory off or on
+  start | stop                         start or stop the memory server
+  forget session <id> [--bank NAME]    delete what one session saved
+  forget project [--bank NAME] --yes   delete the whole bank`;
+const PAUSE = join(config.home, "disabled");
+const SESSIONS = join(config.home, "sessions");
+const stateFile = (id) => join(SESSIONS, `${id}.json`);
+
+const bankUrl = (bank) => `${config.api}/v1/default/banks/${encodeURIComponent(bank)}`;
+async function call(url, method = "GET") {
+  const r = await fetch(url, { method, signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`${method} ${url}: HTTP ${r.status}`);
+  return r.json();
+}
+async function needServer() {
+  if (!(await serverUp())) throw new Error(`the memory server at ${config.api} is not running; start it with: ${NAME} start`);
+}
+async function documentIds(bank) {
+  const ids = [];
+  for (let offset = 0; ; ) {
+    const page = await call(`${bankUrl(bank)}/documents?limit=100&offset=${offset}`);
+    const items = Array.isArray(page?.items) ? page.items : [];
+    for (const d of items) if (typeof d?.id === "string") ids.push(d.id);
+    offset += items.length;
+    if (!items.length || !(offset < page.total)) return ids;
+  }
+}
+
+async function status() {
+  const up = await serverUp();
+  console.log(`server: ${up ? "up" : "down"} (${config.api})`);
+  console.log(`bank: ${config.bank}`);
+  if (up) {
+    try {
+      const stats = Object.entries(await call(`${bankUrl(config.bank)}/stats`)).filter(([, v]) => typeof v === "number");
+      console.log(`stats: ${stats.map(([k, v]) => `${k}=${v}`).join(" ")}`);
+    } catch (e) { console.log(`stats: not available (${e.message})`); }
+  }
+  const s = spentToday();
+  console.log(`tokens today: ${s.input + s.output} / ${config.dailyTokens}`);
+  console.log(`paused: ${existsSync(PAUSE) ? "yes" : "no"}`);
+}
+
+async function forgetSession(id, bank) {
+  await needServer();
+  const ids = (await documentIds(bank)).filter((d) => d.startsWith(`conversation:${id}:`));
+  for (const d of ids) await call(`${bankUrl(bank)}/documents/${encodeURIComponent(d)}`, "DELETE");
+  rmSync(stateFile(id), { force: true });
+  console.log(`deleted ${ids.length} documents of session ${id} from bank ${bank}`);
+}
+
+async function forgetProject(bank, yes) {
+  await needServer();
+  if (!yes) {
+    console.log(`would delete bank ${bank} (${(await documentIds(bank)).length} documents and everything learned from them). Add --yes to do it.`);
+    process.exitCode = 1;
+    return;
+  }
+  await call(bankUrl(bank), "DELETE");
+  // without their state, unsaved turns of these sessions cannot bring the bank back
+  for (const f of existsSync(SESSIONS) ? readdirSync(SESSIONS) : []) {
+    if (f.endsWith(".json") && loadState(f.slice(0, -5))?.bank === bank) rmSync(join(SESSIONS, f), { force: true });
+  }
+  console.log(`deleted bank ${bank}`);
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({ options: { bank: { type: "string" }, yes: { type: "boolean" } }, allowPositionals: true });
+  const [command, target, id] = positionals;
+  const bank = values.bank || config.bank;
+  if (command === "status") await status();
+  else if (command === "pause") { mkdirSync(config.home, { recursive: true }); writeFileSync(PAUSE, ""); console.log("paused"); }
+  else if (command === "resume") { rmSync(PAUSE, { force: true }); console.log("resumed"); }
+  else if (command === "start") {
+    const result = await ensureServer();
+    console.log(`memory server: ${result}`);
+    if (!["running", "started", "starting"].includes(result)) process.exitCode = 1;
+  } else if (command === "stop") {
+    const pid = stopServer();
+    console.log(pid ? `stopped server pid ${pid}` : `no server started by ${DISPLAY_NAME} is running`);
+  }
+  // the id is also a file name: same characters as the hook accepts
+  else if (command === "forget" && target === "session" && /^[A-Za-z0-9_-]+$/.test(id || "")) await forgetSession(id, values.bank || loadState(id)?.bank || config.bank);
+  else if (command === "forget" && target === "project") await forgetProject(bank, values.yes);
+  else { console.error(USAGE); process.exitCode = 2; }
+}
+
+// exitCode, not process.exit(): output is flushed and open sockets close by themselves
+main().catch((e) => {
+  if (e.code?.startsWith("ERR_PARSE_ARGS")) { console.error(USAGE); process.exitCode = 2; }
+  else { console.error(`${NAME}: ${e.message}`); process.exitCode = 1; }
+});

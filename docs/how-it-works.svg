@@ -1,28 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg width="840" height="376" viewBox="0 0 840 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="medulla-flow-title medulla-flow-desc" id="medulla-flow-root">
-<title id="medulla-flow-title">How Medulla works</title>
-<desc id="medulla-flow-desc">Medulla saves only new session turns, masks secrets, has your chosen AI model extract facts, stores them on your PC, recalls them into the next prompt, and lets you forget them.</desc>
+<svg width="840" height="336" viewBox="0 0 840 336" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pavii-memory-flow-title pavii-memory-flow-desc" id="pavii-memory-flow-root">
+<title id="pavii-memory-flow-title">How Pavii Memory works</title>
+<desc id="pavii-memory-flow-desc">Pavii Memory saves only new session turns, masks secrets, has your chosen AI model extract facts, stores and searches them with the Hindsight engine on your PC, adds the best few to the next prompt, and lets you forget a session or a project.</desc>
 <defs>
-      <style>#medulla-flow-root { color: #2d3142; font-family: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; }
-      #medulla-flow-root .step-number, #medulla-flow-root .step-label, #medulla-flow-root .lane-label, #medulla-flow-root .role-text, #medulla-flow-root .chip-text, #medulla-flow-root .legend-label { font-family: 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
-      #medulla-flow-root .step-number { fill: #2d3142; font-size: 7px; font-weight: 600; }
-      #medulla-flow-root .step-label { fill: #4f5d75; font-size: 7px; font-weight: 500; letter-spacing: 0.12em; }
-      #medulla-flow-root .lane-label { fill: #4f5d75; font-size: 8px; font-weight: 500; letter-spacing: 0.14em; }
-      #medulla-flow-root .role-text { fill: #2d3142; font-size: 6px; font-weight: 600; }
-      #medulla-flow-root .node-title { fill: #2d3142; font: 600 9px 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; }
-      #medulla-flow-root .node-sub { fill: #4f5d75; font: 400 6.5px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
-      #medulla-flow-root .node-tool { fill: #5a6580; font: 400 6.5px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
-      #medulla-flow-root .chip-text { fill: #fff; font-size: 5px; font-weight: 700; }
-      #medulla-flow-root .focal-text { fill: #bf4520; }
-      #medulla-flow-root .rust-text { fill: #b85450; }
-      #medulla-flow-root .legend-label { fill: #4f5d75; font-size: 7px; font-weight: 500; letter-spacing: 0.12em; text-anchor: end; }
-      #medulla-flow-root .legend-text { fill: #4f5d75; font: 400 7px 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; }</style>
-<pattern id="medulla-flow-medulla-flow-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="0.8" fill="#2d3142" fill-opacity="0.10"/></pattern>
-<marker id="medulla-flow-medulla-flow-arr-muted" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#4f5d75"/></marker>
-<marker id="medulla-flow-medulla-flow-arr-accent" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#bf4520"/></marker>
-<marker id="medulla-flow-medulla-flow-arr-link" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#2e5aa8"/></marker>
+      <style>#pavii-memory-flow-root { color: #2d3142; font-family: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      #pavii-memory-flow-root .step-number, #pavii-memory-flow-root .step-label, #pavii-memory-flow-root .lane-label, #pavii-memory-flow-root .role-text, #pavii-memory-flow-root .chip-text, #pavii-memory-flow-root .legend-label { font-family: 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
+      #pavii-memory-flow-root .step-number { fill: #2d3142; font-size: 7px; font-weight: 600; }
+      #pavii-memory-flow-root .step-label { fill: #4f5d75; font-size: 8px; font-weight: 500; letter-spacing: 0.12em; }
+      #pavii-memory-flow-root .lane-label { fill: #4f5d75; font-size: 9px; font-weight: 500; letter-spacing: 0.14em; }
+      #pavii-memory-flow-root .role-text { fill: #2d3142; font-size: 6px; font-weight: 600; }
+      #pavii-memory-flow-root .node-title { fill: #2d3142; font: 600 11px 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; text-anchor: middle; }
+      #pavii-memory-flow-root .node-sub { fill: #4f5d75; font: 400 8px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
+      #pavii-memory-flow-root .node-tool { fill: #5a6580; font: 400 8px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace; text-anchor: middle; }
+      #pavii-memory-flow-root .chip-text { fill: #fff; font-size: 5px; font-weight: 700; }
+      #pavii-memory-flow-root .focal-text { fill: #bf4520; }
+      #pavii-memory-flow-root .rust-text { fill: #b85450; }
+      #pavii-memory-flow-root .legend-label { fill: #4f5d75; font-size: 8px; font-weight: 500; letter-spacing: 0.12em; text-anchor: end; }
+      #pavii-memory-flow-root .legend-text { fill: #4f5d75; font: 400 8.5px 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif; }</style>
+<pattern id="pavii-memory-flow-pavii-memory-flow-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="0.8" fill="#2d3142" fill-opacity="0.10"/></pattern>
+<marker id="pavii-memory-flow-pavii-memory-flow-arr-muted" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#4f5d75"/></marker>
+<marker id="pavii-memory-flow-pavii-memory-flow-arr-accent" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#bf4520"/></marker>
+<marker id="pavii-memory-flow-pavii-memory-flow-arr-link" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#2e5aa8"/></marker>
 </defs>
-<rect width="840" height="376" fill="#f5f5f5"/><rect width="840" height="376" fill="url(#medulla-flow-medulla-flow-dots)"/>
+<rect width="840" height="336" fill="#f5f5f5"/><rect width="840" height="336" fill="url(#pavii-memory-flow-pavii-memory-flow-dots)"/>
 <rect x="0" y="36" width="840" height="80" fill="#2d3142" fill-opacity="0.018"/>
 <rect x="0" y="196" width="840" height="80" fill="#2d3142" fill-opacity="0.018"/>
 <line x1="0" y1="36" x2="840" y2="36" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.12"/>
@@ -39,79 +39,47 @@
 <rect x="740" y="6" width="32" height="16" rx="8" fill="#2d3142" fill-opacity="0.12"/><text x="756" y="17" class="step-number">06</text><text x="756" y="31" class="step-label">FORGET</text>
 </g><g aria-label="Lanes">
 <text x="70" y="72" class="lane-label">YOU AND</text><text x="70" y="84" class="lane-label">YOUR AGENT</text>
-<text x="70" y="152" class="lane-label">MEDULLA</text><text x="70" y="164" class="lane-label">ON YOUR PC</text>
+<text x="70" y="152" class="lane-label">PAVII MEMORY</text><text x="70" y="164" class="lane-label">ON YOUR PC</text>
 <text x="70" y="232" class="lane-label">AI MODEL</text><text x="70" y="244" class="lane-label">YOUR CHOICE</text>
 </g>
-<path d="M246 76 H300 Q308 76 308 84 V124" fill="none" stroke="#4f5d75" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/>
-<path d="M358 156 H412 Q420 156 420 164 V204" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#medulla-flow-medulla-flow-arr-accent)"/>
-<path d="M470 236 H524 Q532 236 532 228 V188" fill="none" stroke="#4f5d75" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/>
-<path d="M582 156 H594" fill="none" stroke="#4f5d75" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/>
-<path d="M644 124 V108" fill="none" stroke="#2e5aa8" marker-end="url(#medulla-flow-medulla-flow-arr-link)"/>
-<path d="M756 108 V124" fill="none" stroke="#4f5d75" stroke-dasharray="4,3" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/>
+<path d="M246 76 H300 Q308 76 308 84 V124" fill="none" stroke="#4f5d75" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/>
+<path d="M358 156 H412 Q420 156 420 164 V204" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-accent)"/>
+<path d="M470 236 H524 Q532 236 532 228 V188" fill="none" stroke="#4f5d75" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/>
+<path d="M582 156 H594" fill="none" stroke="#4f5d75" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/>
+<path d="M644 124 V108" fill="none" stroke="#2e5aa8" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-link)"/>
+<path d="M756 108 V124" fill="none" stroke="#4f5d75" stroke-dasharray="4,3" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/>
 <rect x="426" y="172" width="54" height="12" rx="2" fill="#f5f5f5"/><text x="453" y="181" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MASKED TEXT</text>
 <g aria-label="Session turns"><rect x="146" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
-<rect x="150" y="48" width="18" height="10" rx="3" fill="#2d3142" fill-opacity="0.12"/><text x="159" y="55" class="role-text">AGT</text>
-<text x="196" y="70" class="node-title">Session turns</text><text x="196" y="82" class="node-sub">new turns only</text><text x="196" y="93" class="node-tool">every 10 prompts</text>
-<rect x="150" y="98" width="16" height="8" rx="3" fill="#4a7c59"/><text x="158" y="104" class="chip-text">LS</text>
-<rect x="226" y="98" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="234" y="104" class="chip-text">DB</text>
+<text x="196" y="68" class="node-title">Session turns</text><text x="196" y="84" class="node-sub">new turns only</text><text x="196" y="96" class="node-tool">every 10 prompts</text>
 </g>
 <g aria-label="Filter &amp; mask"><rect x="258" y="124" width="100" height="64" rx="6" fill="#b85450" stroke="#b85450" stroke-width="1" fill-opacity="0.06" stroke-opacity="0.35"/>
-<rect x="262" y="128" width="18" height="10" rx="3" fill="#b85450" fill-opacity="0.18"/><text x="271" y="135" class="role-text rust-text">MED</text>
-<text x="308" y="150" class="node-title rust-text">Filter &amp; mask</text><text x="308" y="162" class="node-sub">drop tool output</text><text x="308" y="173" class="node-tool">secrets → [MASKED]</text>
-<rect x="262" y="178" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="270" y="184" class="chip-text">DB</text>
-<rect x="338" y="178" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="346" y="184" class="chip-text">DB</text>
+<text x="308" y="148" class="node-title rust-text">Filter &amp; mask</text><text x="308" y="164" class="node-sub">drop tool output</text><text x="308" y="176" class="node-tool">secrets → [MASKED]</text>
 </g>
 <g aria-label="Extract facts"><rect x="370" y="204" width="100" height="64" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.07"/>
-<rect x="374" y="208" width="18" height="10" rx="3" fill="#bf4520" fill-opacity="0.20"/><text x="383" y="215" class="role-text focal-text">LLM</text>
-<text x="420" y="230" class="node-title">Extract facts</text><text x="420" y="242" class="node-sub">turns → facts</text><text x="420" y="253" class="node-tool">own key · local model</text>
-<rect x="374" y="258" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="382" y="264" class="chip-text">DB</text>
-<rect x="450" y="258" width="16" height="8" rx="3" fill="#b8915a"/><text x="458" y="264" class="chip-text">TB</text>
+<text x="420" y="228" class="node-title">Extract facts</text><text x="420" y="244" class="node-sub">your key or local</text><text x="420" y="256" class="node-tool">daily token cap</text>
 </g>
-<g aria-label="Memory store"><rect x="482" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
-<rect x="486" y="128" width="18" height="10" rx="3" fill="#2d3142" fill-opacity="0.12"/><text x="495" y="135" class="role-text">MED</text>
-<text x="532" y="150" class="node-title">Memory store</text><text x="532" y="162" class="node-sub">facts · vectors</text><text x="532" y="173" class="node-tool">one bank per project</text>
-<rect x="486" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="494" y="184" class="chip-text">TB</text>
-<rect x="562" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="570" y="184" class="chip-text">TB</text>
+<g aria-label="Store"><rect x="482" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
+<text x="532" y="148" class="node-title">Store</text><text x="532" y="164" class="node-sub">facts · vectors</text><text x="532" y="176" class="node-tool">Hindsight engine</text>
 </g>
 <g aria-label="Recall"><rect x="594" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
-<rect x="598" y="128" width="18" height="10" rx="3" fill="#2d3142" fill-opacity="0.12"/><text x="607" y="135" class="role-text">MED</text>
-<text x="644" y="150" class="node-title">Recall</text><text x="644" y="162" class="node-sub">search · rank · trim</text><text x="644" y="173" class="node-tool">daily token cap</text>
-<rect x="598" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="606" y="184" class="chip-text">TB</text>
-<rect x="674" y="178" width="16" height="8" rx="3" fill="#9c6b50"/><text x="682" y="184" class="chip-text">FL</text>
+<text x="644" y="148" class="node-title">Recall</text><text x="644" y="164" class="node-sub">best few facts</text><text x="644" y="176" class="node-tool">Hindsight search</text>
 </g>
 <g aria-label="Next prompt"><rect x="594" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
-<rect x="598" y="48" width="18" height="10" rx="3" fill="#2d3142" fill-opacity="0.12"/><text x="607" y="55" class="role-text">AGT</text>
-<text x="644" y="70" class="node-title">Next prompt</text><text x="644" y="82" class="node-sub">notes injected</text><text x="644" y="93" class="node-tool">as past record</text>
-<rect x="598" y="98" width="16" height="8" rx="3" fill="#9c6b50"/><text x="606" y="104" class="chip-text">FL</text>
+<text x="644" y="68" class="node-title">Next prompt</text><text x="644" y="84" class="node-sub">facts added</text><text x="644" y="96" class="node-tool">as past record</text>
 </g>
-<g aria-label="Memory page"><rect x="706" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
-<rect x="710" y="48" width="18" height="10" rx="3" fill="#2d3142" fill-opacity="0.12"/><text x="719" y="55" class="role-text">AGT</text>
-<text x="756" y="70" class="node-title">Memory page</text><text x="756" y="82" class="node-sub">read · fix · delete</text><text x="756" y="93" class="node-tool">forget a session</text>
+<g aria-label="Your commands"><rect x="706" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.25"/>
+<text x="756" y="68" class="node-title">Your commands</text><text x="756" y="84" class="node-sub">status · forget</text><text x="756" y="96" class="node-tool">pause · resume</text>
 </g>
 <g aria-label="Forget"><rect x="706" y="124" width="100" height="64" rx="6" fill="#b85450" stroke="#b85450" stroke-width="1" fill-opacity="0.06" stroke-opacity="0.35"/>
-<rect x="710" y="128" width="18" height="10" rx="3" fill="#b85450" fill-opacity="0.18"/><text x="719" y="135" class="role-text rust-text">MED</text>
-<text x="756" y="150" class="node-title rust-text">Forget</text><text x="756" y="162" class="node-sub">delete · expire</text><text x="756" y="173" class="node-tool">nothing kept</text>
+<text x="756" y="148" class="node-title rust-text">Forget</text><text x="756" y="164" class="node-sub">delete from store</text><text x="756" y="176" class="node-tool">session or project</text>
 </g>
 <g aria-label="Legend">
-<text x="164" y="295" class="legend-label">STEPS</text>
-<rect x="180" y="285" width="24" height="12" rx="6" fill="#2d3142" fill-opacity="0.12"/><text x="192" y="294" class="step-number">01</text><text x="212" y="295" class="legend-text">Save</text>
-<rect x="284" y="285" width="24" height="12" rx="6" fill="#2d3142" fill-opacity="0.12"/><text x="296" y="294" class="step-number">02</text><text x="316" y="295" class="legend-text">Mask</text>
-<rect x="388" y="285" width="24" height="12" rx="6" fill="#bf4520" fill-opacity="0.20"/><text x="400" y="294" class="step-number focal-text">03</text><text x="420" y="295" class="legend-text">Extract</text>
-<rect x="492" y="285" width="24" height="12" rx="6" fill="#2d3142" fill-opacity="0.12"/><text x="504" y="294" class="step-number">04</text><text x="524" y="295" class="legend-text">Store</text>
-<rect x="596" y="285" width="24" height="12" rx="6" fill="#2d3142" fill-opacity="0.12"/><text x="608" y="294" class="step-number">05</text><text x="628" y="295" class="legend-text">Recall</text>
-<rect x="700" y="285" width="24" height="12" rx="6" fill="#2d3142" fill-opacity="0.12"/><text x="712" y="294" class="step-number">06</text><text x="732" y="295" class="legend-text">Forget</text>
-<text x="164" y="316" class="legend-label">DATA</text>
-<rect x="180" y="308" width="16" height="8" rx="3" fill="#4a7c59"/><text x="188" y="314" class="chip-text">LS</text><text x="202" y="316" class="legend-text">Session text</text>
-<rect x="284" y="308" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="292" y="314" class="chip-text">DB</text><text x="306" y="316" class="legend-text">Filtered text</text>
-<rect x="388" y="308" width="16" height="8" rx="3" fill="#b8915a"/><text x="396" y="314" class="chip-text">TB</text><text x="410" y="316" class="legend-text">Facts</text>
-<rect x="492" y="308" width="16" height="8" rx="3" fill="#9c6b50"/><text x="500" y="314" class="chip-text">FL</text><text x="514" y="316" class="legend-text">Recalled notes</text>
-<text x="604" y="316" class="legend-text">left chip in · right chip out</text>
-<text x="164" y="337" class="legend-label">FLOW</text>
-<line x1="180" y1="334" x2="204" y2="334" stroke="#4f5d75" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/><text x="212" y="337" class="legend-text">Hand-off</text>
-<line x1="320" y1="334" x2="344" y2="334" stroke="#bf4520" marker-end="url(#medulla-flow-medulla-flow-arr-accent)"/><text x="352" y="337" class="legend-text">Leaves your PC</text>
-<line x1="460" y1="334" x2="484" y2="334" stroke="#2e5aa8" marker-end="url(#medulla-flow-medulla-flow-arr-link)"/><text x="492" y="337" class="legend-text">Into your agent</text>
-<line x1="600" y1="334" x2="624" y2="334" stroke="#4f5d75" stroke-dasharray="4,3" marker-end="url(#medulla-flow-medulla-flow-arr-muted)"/><text x="632" y="337" class="legend-text">Your action</text>
-<text x="164" y="358" class="legend-label">COLOR</text>
-<rect x="180" y="350" width="16" height="8" rx="3" fill="#b85450" stroke="#b85450" fill-opacity="0.18" stroke-opacity="0.35"/><text x="202" y="358" class="legend-text">Privacy and control: masking, deleting</text>
-<rect x="404" y="350" width="16" height="8" rx="3" fill="#bf4520" stroke="#bf4520" fill-opacity="0.07"/><text x="426" y="358" class="legend-text">The only step that leaves your PC (only to the AI model you picked)</text>
+<text x="164" y="297" class="legend-label">FLOW</text>
+<line x1="180" y1="294" x2="204" y2="294" stroke="#4f5d75" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/><text x="212" y="297" class="legend-text">Hand-off</text>
+<line x1="320" y1="294" x2="344" y2="294" stroke="#bf4520" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-accent)"/><text x="352" y="297" class="legend-text">Leaves your PC</text>
+<line x1="460" y1="294" x2="484" y2="294" stroke="#2e5aa8" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-link)"/><text x="492" y="297" class="legend-text">Into your agent</text>
+<line x1="600" y1="294" x2="624" y2="294" stroke="#4f5d75" stroke-dasharray="4,3" marker-end="url(#pavii-memory-flow-pavii-memory-flow-arr-muted)"/><text x="632" y="297" class="legend-text">Your action</text>
+<text x="164" y="320" class="legend-label">COLOR</text>
+<rect x="180" y="312" width="16" height="8" rx="3" fill="#b85450" stroke="#b85450" fill-opacity="0.18" stroke-opacity="0.35"/><text x="202" y="320" class="legend-text">Privacy: masking and deleting</text>
+<rect x="404" y="312" width="16" height="8" rx="3" fill="#bf4520" stroke="#bf4520" fill-opacity="0.07"/><text x="426" y="320" class="legend-text">The only step that leaves your PC (only to the AI model you picked)</text>
 </g></svg>
