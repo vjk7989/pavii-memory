@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { assistant, freePort, mockServer, run, tempDir, toolResult, toolUse, user, utcDay, writeTranscript } from "./helpers.mjs";
 
-const BANK = "medulla::proj";
+const BANK = "pavii-memory::proj";
 let tmp, srv, transcript;
 
 const sessions = () => join(tmp.home, "sessions");
@@ -18,7 +18,7 @@ const posts = () => srv.requests.filter((r) => r.method === "POST");
 
 function flush(id, { force = false, env = {}, api } = {}) {
   return run("saver.mjs", ["flush", id, ...(force ? ["--force"] : [])], {
-    env: { MEDULLA_HOME: tmp.home, MEDULLA_API: api || srv.url, MEDULLA_BATCH: "2", MEDULLA_IDLE_MIN: "30", ...env },
+    env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: api || srv.url, PAVII_MEMORY_BATCH: "2", PAVII_MEMORY_IDLE_MIN: "30", ...env },
   });
 }
 function track(id, lines, extra = {}) {
@@ -74,9 +74,9 @@ describe("flush: what is sent", () => {
   });
 
   test("the bank stored with the session is used, URL-encoded", async () => {
-    track("bk", [user("one prompt here")], { bank: "medulla::my proj/../x" });
+    track("bk", [user("one prompt here")], { bank: "pavii-memory::my proj/../x" });
     await flush("bk", { force: true });
-    assert.equal(posts()[0].url, `/v1/default/banks/${encodeURIComponent("medulla::my proj/../x")}/memories`);
+    assert.equal(posts()[0].url, `/v1/default/banks/${encodeURIComponent("pavii-memory::my proj/../x")}/memories`);
   });
 
   test("only tool lines new: 'nothing', saved moves to the end, no request", async () => {
@@ -98,8 +98,8 @@ describe("flush: batching", () => {
 
   test("batch boundary: batch-1 prompts wait, exactly batch prompts save", async () => {
     track("b", [user("prompt number one"), user("prompt number two")]);
-    assert.equal((await flush("b", { env: { MEDULLA_BATCH: "3" } })).stdout.trim(), "waiting");
-    assert.equal((await flush("b", { env: { MEDULLA_BATCH: "2" } })).stdout.trim(), "saved");
+    assert.equal((await flush("b", { env: { PAVII_MEMORY_BATCH: "3" } })).stdout.trim(), "waiting");
+    assert.equal((await flush("b", { env: { PAVII_MEMORY_BATCH: "2" } })).stdout.trim(), "saved");
   });
 
   test("assistant turns do not count toward the batch", async () => {
@@ -107,7 +107,7 @@ describe("flush: batching", () => {
     assert.equal((await flush("as")).stdout.trim(), "waiting");
   });
 
-  test("idle: last activity older than MEDULLA_IDLE_MIN saves a small batch", async () => {
+  test("idle: last activity older than PAVII_MEMORY_IDLE_MIN saves a small batch", async () => {
     track("i", [user("one prompt only")], { startedAt: Date.now() - 31 * 60_000 });
     assert.equal((await flush("i")).stdout.trim(), "saved");
   });
@@ -129,7 +129,7 @@ describe("flush: daily cap", () => {
     track("cap", [user("prompt before the cap one"), user("prompt before the cap two")]);
     mkdirSync(join(tmp.home, "logs"), { recursive: true });
     writeFileSync(ledger(), JSON.stringify({ input: 900, output: 100, saves: 5 }));
-    const r = await flush("cap", { env: { MEDULLA_DAILY_TOKENS: "1000" } });
+    const r = await flush("cap", { env: { PAVII_MEMORY_DAILY_TOKENS: "1000" } });
     assert.equal(r.stdout.trim(), "limit");
     assert.equal(posts().length, 0);
     assert.match(logText(), /daily limit reached \(1000 tokens\); session cap keeps 2 unsaved turns/);
@@ -137,7 +137,7 @@ describe("flush: daily cap", () => {
 
     // next day: today's ledger does not exist yet (yesterday's file stays as it was)
     renameSync(ledger(), ledger(utcDay(-1)));
-    const n = await flush("cap", { env: { MEDULLA_DAILY_TOKENS: "1000" } });
+    const n = await flush("cap", { env: { PAVII_MEMORY_DAILY_TOKENS: "1000" } });
     assert.equal(n.stdout.trim(), "saved");
     const c = posts()[0].body.items[0];
     assert.equal(c.document_id, "conversation:cap:1");
@@ -148,12 +148,12 @@ describe("flush: daily cap", () => {
     track("cap2", [user("prompt number one"), user("prompt number two")]);
     mkdirSync(join(tmp.home, "logs"), { recursive: true });
     writeFileSync(ledger(), JSON.stringify({ input: 900, output: 99, saves: 5 }));
-    assert.equal((await flush("cap2", { env: { MEDULLA_DAILY_TOKENS: "1000" } })).stdout.trim(), "saved");
+    assert.equal((await flush("cap2", { env: { PAVII_MEMORY_DAILY_TOKENS: "1000" } })).stdout.trim(), "saved");
   });
 
   test("--force does not bypass the cap", async () => {
     track("cap3", [user("prompt number one")]);
-    assert.equal((await flush("cap3", { force: true, env: { MEDULLA_DAILY_TOKENS: "0" } })).stdout.trim(), "limit");
+    assert.equal((await flush("cap3", { force: true, env: { PAVII_MEMORY_DAILY_TOKENS: "0" } })).stdout.trim(), "limit");
     assert.equal(posts().length, 0);
   });
 });

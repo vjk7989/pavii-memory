@@ -3,11 +3,11 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { config, NAME } from "./config.mjs";
+import { config, DISPLAY_NAME, NAME } from "./config.mjs";
 import { loadState, spentToday } from "./saver.mjs";
 import { ensureServer, serverUp, stopServer } from "./start.mjs";
 
-const USAGE = `usage: ${NAME} <command>
+const USAGE = `usage: ${NAME} <command>   (${DISPLAY_NAME})
   status                               server, bank, stats, tokens today, paused
   pause | resume                       turn memory off or on
   start | stop                         start or stop the memory server
@@ -88,7 +88,7 @@ async function main() {
     if (!["running", "started", "starting"].includes(result)) process.exitCode = 1;
   } else if (command === "stop") {
     const pid = stopServer();
-    console.log(pid ? `stopped server pid ${pid}` : `no server started by ${NAME} is running`);
+    console.log(pid ? `stopped server pid ${pid}` : `no server started by ${DISPLAY_NAME} is running`);
   }
   // the id is also a file name: same characters as the hook accepts
   else if (command === "forget" && target === "session" && /^[A-Za-z0-9_-]+$/.test(id || "")) await forgetSession(id, values.bank || loadState(id)?.bank || config.bank);

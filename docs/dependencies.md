@@ -1,12 +1,12 @@
-# What Medulla needs, and their licences
+# What Pavii Memory needs, and their licences
 
-Medulla itself is plain Node.js with no npm dependencies. It does not bundle or redistribute any of the software below: you install it yourself. All of it permits open-source and commercial use.
+Pavii Memory itself is plain Node.js with no npm dependencies. It does not bundle or redistribute any of the software below: you install it yourself. All of it permits open-source and commercial use.
 
 ## Required
 
 | Component | Version tested | Licence | Notes |
 |---|---|---|---|
-| Node.js | 20+ (tested on 22) | MIT | runs Medulla |
+| Node.js | 20+ (tested on 22) | MIT | runs Pavii Memory |
 | Python | 3.11–3.12 | PSF | runs the Hindsight server |
 | [Hindsight](https://github.com/hindsightai/hindsight) server, `hindsight-api-slim[local-onnx,embedded-db]` | 1.3.2 | MIT | the memory engine |
 | pg0 (embedded PostgreSQL + pgvector, installed with Hindsight) | 0.18.1 | MIT (PostgreSQL and pgvector: PostgreSQL License) | the local database |
@@ -21,7 +21,7 @@ Hindsight's own Python dependencies were scanned on 2026-12-25. Nearly all are M
 
 ## Models
 
-Medulla sets these by default (you can override them with the same `HINDSIGHT_API_*` variables). They're the setup we measured, and they avoid Hindsight's own default reranker, which is over 2 GB.
+Pavii Memory sets these by default (you can override them with the same `HINDSIGHT_API_*` variables). They're the setup we measured, and they avoid Hindsight's own default reranker, which is over 2 GB.
 
 | Model | Size | Licence | Used for |
 |---|---|---|---|

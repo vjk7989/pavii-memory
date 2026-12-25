@@ -10,8 +10,8 @@ import { DEAD_PID, alive, fakePgctlSource, fakeServerEnv, freePort, installPgctl
 let tmp, srv, projDir, procs, docs, deleted;
 const sessions = () => join(tmp.home, "sessions");
 const writeState = (id, s) => { mkdirSync(sessions(), { recursive: true }); writeFileSync(join(sessions(), `${id}.json`), JSON.stringify(s)); };
-const cli = (args, { env = {}, api } = {}) => run("cli.mjs", args, { cwd: projDir, env: { MEDULLA_HOME: tmp.home, MEDULLA_API: api || srv.url, ...env } });
-const CWD_BANK = "medulla::myproj";
+const cli = (args, { env = {}, api } = {}) => run("cli.mjs", args, { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: api || srv.url, ...env } });
+const CWD_BANK = "pavii-memory::myproj";
 const enc = encodeURIComponent;
 
 // documents per bank; GET .../documents?limit&offset pages them, DELETE removes one; DELETE bank drops the bank
@@ -57,7 +57,7 @@ describe("cli: usage", () => {
     test(`${JSON.stringify(args)} -> usage, exit 2`, async () => {
       const r = await cli(args);
       assert.equal(r.code, 2);
-      assert.match(r.stderr, /^usage: medulla <command>/);
+      assert.match(r.stderr, /^usage: pavii-memory <command>/);
       assert.equal(r.stdout, "");
       assert.equal(deleted.length, 0);
     });
@@ -69,7 +69,7 @@ describe("cli: server down", () => {
     writeState("s1", { bank: "b", transcript: "x", saved: 0 });
     const r = await cli(["forget", "session", "s1"], { api: `http://127.0.0.1:${await freePort()}` });
     assert.equal(r.code, 1);
-    assert.match(r.stderr, /^medulla: the memory server at http:\/\/127\.0\.0\.1:\d+ is not running; start it with: medulla start/);
+    assert.match(r.stderr, /^pavii-memory: the memory server at http:\/\/127\.0\.0\.1:\d+ is not running; start it with: pavii-memory start/);
     assert.ok(existsSync(join(sessions(), "s1.json")));
   });
 
@@ -91,7 +91,7 @@ describe("cli: status", () => {
   test("prints server, bank, stats, tokens today, paused", async () => {
     mkdirSync(join(tmp.home, "logs"), { recursive: true });
     writeFileSync(join(tmp.home, "logs", `spend-${utcDay()}.json`), JSON.stringify({ input: 100, output: 23, saves: 2 }));
-    const r = await cli(["status"], { env: { MEDULLA_DAILY_TOKENS: "5000" } });
+    const r = await cli(["status"], { env: { PAVII_MEMORY_DAILY_TOKENS: "5000" } });
     assert.equal(r.code, 0);
     assert.deepEqual(r.stdout.trim().split(/\r?\n/), [
       `server: up (${srv.url})`,
@@ -103,8 +103,8 @@ describe("cli: status", () => {
     assert.ok(srv.requests.some((q) => q.url === `/v1/default/banks/${enc(CWD_BANK)}/stats`));
   });
 
-  test("fresh home: 0 tokens, default cap, MEDULLA_BANK shown", async () => {
-    const r = await cli(["status"], { env: { MEDULLA_BANK: "team" } });
+  test("fresh home: 0 tokens, default cap, PAVII_MEMORY_BANK shown", async () => {
+    const r = await cli(["status"], { env: { PAVII_MEMORY_BANK: "team" } });
     assert.match(r.stdout, /^bank: team$/m);
     assert.match(r.stdout, /^tokens today: 0 \/ 150000$/m);
   });
@@ -306,13 +306,13 @@ describe("cli: stop", () => {
   test("no server.pid: nothing stopped, exit 0", async () => {
     const r = await cli(["stop"]);
     assert.equal(r.code, 0);
-    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
   });
 
   test("dead pid: nothing stopped, stale server.pid removed", async () => {
     writePid(DEAD_PID);
     const r = await cli(["stop"]);
-    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
     assert.ok(!existsSync(pidFile()));
   });
 
@@ -322,7 +322,7 @@ describe("cli: stop", () => {
     const t = (Date.now() - uptime() * 1000 - 3_600_000) / 1000;
     utimesSync(pidFile(), t, t);
     const r = await cli(["stop"]);
-    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
     await new Promise((res) => setTimeout(res, 300));
     assert.ok(alive(victim.pid));
   });
@@ -333,7 +333,7 @@ describe("cli: stop", () => {
       writePid(junk);
       const r = await cli(["stop"]);
       assert.equal(r.code, 0);
-      assert.equal(r.stdout.trim(), "no server started by medulla is running");
+      assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
       assert.ok(alive(bystander.pid));
     });
   }
@@ -464,7 +464,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     installPgctl(tmp.home, pgctl);
     writePostmaster(tmp.home, "inst1", pm.pid);
     const r = await stop();
-    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
     assert.deepEqual(pgctlCalls(tmp.dir), []);
     await new Promise((res) => setTimeout(res, 300));
     assert.ok(alive(pm.pid));
@@ -487,14 +487,14 @@ describe("stop: the pg0 database (stopDatabase)", () => {
     installPgctl(tmp.home, pgctl);
     writePostmaster(tmp.home, "inst1", pm.pid);
     const r = await stop();
-    assert.equal(r.stdout.trim(), "no server started by medulla is running");
+    assert.equal(r.stdout.trim(), "no server started by Pavii Memory is running");
     assert.equal(pgctlCalls(tmp.dir).length, 1);
     assert.ok(await waitFor(() => !alive(pm.pid), 30_000));
     assert.ok(!existsSync(pidFile()));
   });
 
   describe("idle watcher", () => {
-    const startWatched = (extra) => run("start.mjs", [], { cwd: projDir, env: { MEDULLA_HOME: tmp.home, MEDULLA_API: `http://127.0.0.1:${extra.port}`, ...env({ FAKE_FAST_SLEEP: "150", ...extra.env }) } });
+    const startWatched = (extra) => run("start.mjs", [], { cwd: projDir, env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: `http://127.0.0.1:${extra.port}`, ...env({ FAKE_FAST_SLEEP: "150", ...extra.env }) } });
     afterEach(async () => {
       const pids = fakePids(tmp.dir, tmp.home);
       killFakes(tmp.dir, tmp.home);
@@ -505,7 +505,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
       const pm = proc();
       installPgctl(tmp.home, pgctl);
       const data = writePostmaster(tmp.home, "inst1", pm.pid);
-      const r = await startWatched({ port: await freePort(), env: { MEDULLA_IDLE_STOP_MIN: "0.01" } });
+      const r = await startWatched({ port: await freePort(), env: { PAVII_MEMORY_IDLE_STOP_MIN: "0.01" } });
       assert.equal(r.stdout.trim(), "memory server: started");
       assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
       const pid = pidsIn(tmp.dir, "server-pid")[0];
@@ -520,7 +520,7 @@ describe("stop: the pg0 database (stopDatabase)", () => {
       const pm = proc();
       installPgctl(tmp.home, pgctl);
       writePostmaster(tmp.home, "inst1", pm.pid);
-      await startWatched({ port: await freePort(), env: { MEDULLA_IDLE_STOP_MIN: "0" } });
+      await startWatched({ port: await freePort(), env: { PAVII_MEMORY_IDLE_STOP_MIN: "0" } });
       assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
       killQuietly(pidsIn(tmp.dir, "server-pid")[0]);
       assert.ok(await waitFor(() => !alive(pm.pid), 30_000), `database stopped; ${startLog()}`);

@@ -1,13 +1,13 @@
 // mask(), newTurns(), lineCount(): pure functions, imported in this test file's own process (node --test runs
-// every file in a fresh process) after MEDULLA_HOME/MEDULLA_API are pointed away from any real install.
+// every file in a fresh process) after PAVII_MEMORY_HOME/PAVII_MEMORY_API are pointed away from any real install.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { assistant, tempDir, toolResult, toolUse, user, writeTranscript } from "./helpers.mjs";
 
 const tmp = tempDir();
-process.env.MEDULLA_HOME = tmp.home;
-process.env.MEDULLA_API = "http://127.0.0.1:1"; // nothing here talks to a server
+process.env.PAVII_MEMORY_HOME = tmp.home;
+process.env.PAVII_MEMORY_API = "http://127.0.0.1:1"; // nothing here talks to a server
 const { mask, newTurns, lineCount, isAutomated } = await import("../src/saver.mjs");
 after(() => tmp.cleanup());
 
@@ -99,7 +99,7 @@ describe("mask: boundaries and things left alone", () => {
       "We talked about tokens and the secret plan for the launch.",
       "Run the task-runner on the sketch-of-the-design branch.",
       "Moved the retry policy to crates/retry/src/policy.rs at 10:30.",
-      "Look at C:\\Users\\me\\AppData\\Local\\medulla\\logs\\saver.log and D:\\work\\tools\\env.sh",
+      "Look at C:\\Users\\me\\AppData\\Local\\pavii-memory\\logs\\saver.log and D:\\work\\tools\\env.sh",
       "an eyJ-shaped word eyJhbGciOi alone is not a JWT",
       "",
     ];

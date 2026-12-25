@@ -1,5 +1,5 @@
-// Shared test helpers (no tests here). Every test runs with its own MEDULLA_HOME under the scratch folder and a
-// MEDULLA_API that points at a mock server started by the test, never at the default 127.0.0.1:9077.
+// Shared test helpers (no tests here). Every test runs with its own PAVII_MEMORY_HOME under the scratch folder and a
+// PAVII_MEMORY_API that points at a mock server started by the test, never at the default 127.0.0.1:9077.
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const src = (f) => join(ROOT, "src", f);
-const SCRATCH = process.env.MEDULLA_TEST_SCRATCH || join(tmpdir(), "medulla-tests");
+const SCRATCH = process.env.PAVII_MEMORY_TEST_SCRATCH || join(tmpdir(), "pavii-memory-tests");
 
-/** A fresh folder for one test; `home` is the MEDULLA_HOME (not created yet). */
+/** A fresh folder for one test; `home` is the PAVII_MEMORY_HOME (not created yet). */
 export function tempDir() {
   const dir = join(SCRATCH, `${Date.now()}-${randomBytes(4).toString("hex")}`);
   mkdirSync(dir, { recursive: true });
@@ -72,15 +72,15 @@ export async function mockServer(handler = () => undefined) {
   };
 }
 
-const STRIP = /^(MEDULLA_|HINDSIGHT_|NODE_OPTIONS$|NODE_TEST_CONTEXT$|FAKE_)/;
+const STRIP = /^(PAVII_MEMORY_|HINDSIGHT_|NODE_OPTIONS$|NODE_TEST_CONTEXT$|FAKE_)/;
 
-/** Env for a child: the parent env without any Medulla/Hindsight settings, plus `extra`. */
+/** Env for a child: the parent env without any Pavii Memory/Hindsight settings, plus `extra`. */
 export function childEnv(extra) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!STRIP.test(k)) env[k] = v;
   Object.assign(env, extra);
-  if (!env.MEDULLA_HOME || !env.MEDULLA_API) throw new Error("test bug: MEDULLA_HOME and MEDULLA_API must be set");
-  if (/:9077\b/.test(env.MEDULLA_API)) throw new Error("test bug: never use the live memory server port");
+  if (!env.PAVII_MEMORY_HOME || !env.PAVII_MEMORY_API) throw new Error("test bug: PAVII_MEMORY_HOME and PAVII_MEMORY_API must be set");
+  if (/:9077\b/.test(env.PAVII_MEMORY_API)) throw new Error("test bug: never use the live memory server port");
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete env[k];
   return env;
 }
@@ -116,7 +116,7 @@ export const killQuietly = (pid) => { try { if (pid) process.kill(pid); } catch 
 /** A pid that no process has (far above any real pid limit on Windows, Linux or macOS). */
 export const DEAD_PID = 2147483644;
 
-/** A long-running node process, unrelated to Medulla. */
+/** A long-running node process, unrelated to Pavii Memory. */
 export function sleeper(opts = {}) {
   const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore", windowsHide: true, ...opts });
   return c;
@@ -139,7 +139,7 @@ export function writeTranscript(path, lines) {
 export const utcDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 
 // ---- fake memory server ------------------------------------------------------------------------------------------
-// MEDULLA_SERVER_CMD is an executable started with no arguments. The fake is node itself (no arguments) with this
+// PAVII_MEMORY_SERVER_CMD is an executable started with no arguments. The fake is node itself (no arguments) with this
 // file preloaded through NODE_OPTIONS: in that process it serves /health on HINDSIGHT_API_PORT and dumps its env.
 // In the idle watcher (`start.mjs watch <pid>`) it records the pid and, with FAKE_FAST_SLEEP, shortens the 60 s sleep.
 // Free memory is fixed so the start path does not depend on the machine: 64 GB, or 0 with FAKE_LOWMEM.
@@ -169,12 +169,12 @@ if (dir) {
   require("module").syncBuiltinESMExports();
 }
 `;
-/** Env that makes MEDULLA_SERVER_CMD start the fake server; files land in `dir`. */
+/** Env that makes PAVII_MEMORY_SERVER_CMD start the fake server; files land in `dir`. */
 export function fakeServerEnv(dir, extra = {}) {
   const p = join(dir, "fake-preload.cjs");
   writeFileSync(p, PRELOAD);
   writeFileSync(join(dir, "fake-pgctl.cjs"), PGCTL);
-  return { MEDULLA_SERVER_CMD: process.execPath, NODE_OPTIONS: `--require "${p.replace(/\\/g, "/")}"`, FAKE_DIR: dir,
+  return { PAVII_MEMORY_SERVER_CMD: process.execPath, NODE_OPTIONS: `--require "${p.replace(/\\/g, "/")}"`, FAKE_DIR: dir,
     FAKE_PGCTL_JS: join(dir, "fake-pgctl.cjs"), ...extra };
 }
 export const pidsIn = (dir, file) => { try { return readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean).map(Number); } catch { return []; } };

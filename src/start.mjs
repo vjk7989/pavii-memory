@@ -1,4 +1,4 @@
-// Start the local Hindsight memory server if its health check fails. Its data lives under the Medulla home.
+// Start the local Hindsight memory server if its health check fails. Its data lives under the Pavii Memory home.
 // The model provider and key come from the user's own HINDSIGHT_API_LLM_* variables, passed through untouched.
 // Safe to call from several sessions at once: a lock folder stops two starts.
 // A server started here gets a watcher process that stops it after `idleStopMin` without a hook event.
@@ -119,7 +119,7 @@ export async function ensureServer() {
   if (await serverUp()) return "running";
   const pid = serverPid();
   if (pid && alive(pid)) return "starting"; // busy or still loading: never a second server
-  if (!config.serverCmd) { log("not started: MEDULLA_SERVER_CMD is not set"); return "no-command"; }
+  if (!config.serverCmd) { log("not started: PAVII_MEMORY_SERVER_CMD is not set"); return "no-command"; }
   if (freemem() < MIN_FREE) { log(`not started: only ${(freemem() / 1024 ** 3).toFixed(2)} GB free (need 1.5)`); return "low-memory"; }
   mkdirSync(LOGS, { recursive: true });
   mkdirSync(TMP, { recursive: true });

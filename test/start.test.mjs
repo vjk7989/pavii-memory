@@ -9,7 +9,7 @@ let tmp, api, procs;
 const pidFile = () => join(tmp.home, "server.pid");
 const startLog = () => { try { return readFileSync(join(tmp.home, "logs", "start.log"), "utf8"); } catch { return ""; } };
 const spawned = () => existsSync(join(tmp.dir, "server-env.json"));
-const start = (env = {}) => run("start.mjs", [], { env: { MEDULLA_HOME: tmp.home, MEDULLA_API: api, ...env } });
+const start = (env = {}) => run("start.mjs", [], { env: { PAVII_MEMORY_HOME: tmp.home, PAVII_MEMORY_API: api, ...env } });
 const startFake = (extra = {}) => start(fakeServerEnv(tmp.dir, extra));
 
 beforeEach(async () => { tmp = tempDir(); api = `http://127.0.0.1:${await freePort()}`; procs = []; });
@@ -22,11 +22,11 @@ afterEach(async () => {
 });
 
 describe("ensureServer", () => {
-  test("no MEDULLA_SERVER_CMD: no-command, nothing spawned", async () => {
+  test("no PAVII_MEMORY_SERVER_CMD: no-command, nothing spawned", async () => {
     const r = await start();
     assert.equal(r.stdout.trim(), "memory server: no-command");
     assert.ok(!existsSync(pidFile()));
-    assert.match(startLog(), /MEDULLA_SERVER_CMD is not set/);
+    assert.match(startLog(), /PAVII_MEMORY_SERVER_CMD is not set/);
   });
 
   test("server already healthy: running, nothing spawned", async () => {
@@ -107,7 +107,7 @@ describe("ensureServer", () => {
   });
 
   test("a wrong command path: error, logged", async () => {
-    const r = await start({ MEDULLA_SERVER_CMD: join(tmp.dir, "no such dir", "hindsight-api.exe") });
+    const r = await start({ PAVII_MEMORY_SERVER_CMD: join(tmp.dir, "no such dir", "hindsight-api.exe") });
     assert.equal(r.code, 0);
     assert.equal(r.stdout.trim(), "memory server: error");
     assert.match(startLog(), /not started:/);
@@ -115,7 +115,7 @@ describe("ensureServer", () => {
   });
 
   test("after a failed start (wrong path), a corrected command starts at once", async () => {
-    await start({ MEDULLA_SERVER_CMD: join(tmp.dir, "missing.exe") });
+    await start({ PAVII_MEMORY_SERVER_CMD: join(tmp.dir, "missing.exe") });
     assert.equal((await startFake()).stdout.trim(), "memory server: started");
   });
 });
@@ -123,8 +123,8 @@ describe("ensureServer", () => {
 describe("idle watcher (60 s sleep shortened by the preload)", () => {
   const FAST = { FAKE_FAST_SLEEP: "150" };
 
-  test("stops the fake server after MEDULLA_IDLE_STOP_MIN without activity", async () => {
-    const r = await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0.01" });
+  test("stops the fake server after PAVII_MEMORY_IDLE_STOP_MIN without activity", async () => {
+    const r = await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0.01" });
     assert.equal(r.stdout.trim(), "memory server: started");
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
@@ -135,8 +135,8 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
     assert.ok(await waitFor(() => !alive(pidsIn(tmp.dir, "watcher-pid")[0]), 30_000), "watcher exits");
   });
 
-  test("MEDULLA_IDLE_STOP_MIN=0 never stops it", async () => {
-    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0" });
+  test("PAVII_MEMORY_IDLE_STOP_MIN=0 never stops it", async () => {
+    await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0" });
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
     await new Promise((r) => setTimeout(r, 2000));
     assert.ok(alive(pidsIn(tmp.dir, "server-pid")[0]));
@@ -144,7 +144,7 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
   });
 
   test("activity keeps it running; it stops once activity ends", async () => {
-    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0.1" }); // 6 s: wide enough that a stalled writer under load is not "inactive"
+    await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0.1" }); // 6 s: wide enough that a stalled writer under load is not "inactive"
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const act = join(tmp.home, "activity");
@@ -155,7 +155,7 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
   });
 
   test("a replaced server.pid makes the watcher leave the server alone", async () => {
-    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0.5" }); // 30 s: idle must not fire here
+    await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0.5" }); // 30 s: idle must not fire here
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
     const pid = pidsIn(tmp.dir, "server-pid")[0];
     const other = sleeper(); procs.push(other);
@@ -165,7 +165,7 @@ describe("idle watcher (60 s sleep shortened by the preload)", () => {
   });
 
   test("a server that died by itself: watcher removes server.pid", async () => {
-    await startFake({ ...FAST, MEDULLA_IDLE_STOP_MIN: "0" });
+    await startFake({ ...FAST, PAVII_MEMORY_IDLE_STOP_MIN: "0" });
     assert.ok(await waitFor(() => pidsIn(tmp.dir, "watcher-pid").length === 1 && pidsIn(tmp.dir, "server-pid").length === 1));
     killQuietly(pidsIn(tmp.dir, "server-pid")[0]);
     assert.ok(await waitFor(() => !existsSync(pidFile()), 30_000));
