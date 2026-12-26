@@ -38,7 +38,7 @@ On Windows the executable is `%USERPROFILE%\.pavii-memory-engine\Scripts\hindsig
 **2. Get Pavii Memory:**
 
 ```sh
-git clone https://github.com/vjk7989/pavii-memory ~/pavii-memory
+git clone https://github.com/pavii-tech/pavii-memory ~/pavii-memory
 ```
 
 **3. Set these environment variables** in your shell profile:
